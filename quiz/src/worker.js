@@ -58,7 +58,7 @@ function preview(url, res) {
     .on('meta[property="og:title"]', set(title))
     .on('meta[property="og:description"]', set(o.desc))
     .on('meta[name="description"]', set(o.desc))
-    .on('meta[property="og:image"]', set(`${url.origin}/og/${lang}.png`))
+    .on('meta[property="og:image"]', set(`${url.origin}/og/${lang}.png?v=2`))
     .on('meta[property="og:url"]', set(url.href))
     .transform(res)
 }
