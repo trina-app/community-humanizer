@@ -33,6 +33,10 @@
 
 ---
 
+## Personas contra Claude
+
+En la versión en coreano del test participaron 805 personas (quiz.trina.app, a través de publicaciones y comentarios en Clien). Acertaron el 56 % de sus 5.779 respuestas. En las mismas 42 preguntas (5.141 de esas respuestas, con las personas también en el 56 %), Claude Opus eligió el texto escrito por una persona el 92 % de las veces y Claude Sonnet, el 81 %. Como elección de cada juez contamos el texto que puntuó como más humano. Los textos de IA los escribió Sonnet, así que el 92 % de Opus no se debe a que un modelo reconozca su propio texto. La versión en inglés solo tiene 14 personas y 87 respuestas por ahora. Si te defiendes en inglés, [a ver si le ganas a Claude](https://quiz.trina.app/?lang=en).
+
 ## Mismo hilo, tres respuestas
 
 <picture>
@@ -52,7 +56,7 @@
 Dos jueces de IA (Claude Opus y Claude Sonnet) vieron a la vez todas las respuestas de cada hilo, cada uno en su propio orden aleatorio, y puntuaron de 0 a 100 la probabilidad de que cada una la hubiera escrito una persona. Los 28 hilos vienen de r/devsarg, r/programacion, r/preguntaleareddit, r/askspain y r/mexico, y ninguno se usó para ajustar los prompts. Los prompts de la skill están en inglés y no se cambió ni una palabra para el español. Se comparó con [humanizer](https://github.com/blader/humanizer) (74.000 estrellas), al que se le dieron 10 comentarios reales del mismo subreddit. El criterio de aprobado se dejó por escrito antes de la prueba. Puntuaciones por juez, intervalos de confianza y todos los textos generados: [benchmark/spanish-comments/RESULTS.md](benchmark/spanish-comments/RESULTS.md). Las pruebas en inglés y coreano están en [benchmark/RESULTS.md](benchmark/RESULTS.md).
 
 Lo que esto no demuestra:
-- **Todos los jueces son IA.** Todavía no hay respuestas de personas. Para eso está el [test](#test).
+- **Todos los jueces de arriba son IA.** En coreano ya hay respuestas de personas y en inglés están empezando a llegar: mira [Personas contra Claude](#personas-contra-claude).
 - **No hubo juez GPT.** El protocolo preveía tres jueces, pero GPT no se ejecutó por el límite de uso, así que aquí solo están Claude Opus y Claude Sonnet. Con los dos, community-humanizer supera a humanizer (por 21 y 24 puntos, con el intervalo del 95 % por encima de cero).
 - **La mayoría de las veces todavía se nota.** El comentario real saca 86 de media y community-humanizer, 56. Opus no la vio más humana que el comentario real en ninguno de los 28 hilos. Sonnet, en 2.
 - **Las respuestas siguen siendo largas.** La mediana es de 48 palabras, frente a 17 del comentario real.

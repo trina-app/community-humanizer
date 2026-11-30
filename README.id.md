@@ -33,6 +33,10 @@
 
 ---
 
+## Manusia vs Claude
+
+Versi bahasa Korea kuis ini sudah dimainkan 805 orang (quiz.trina.app, lewat postingan dan balasan di Clien). Dari 5.779 jawaban mereka, 56% benar. Di 42 soal yang sama (5.141 jawaban, manusia tetap 56%), Claude Opus memilih tulisan manusia di 92% soal, Claude Sonnet di 81%. Juri dianggap memilih teks yang ia nilai lebih mungkin ditulis orang. Sonnet yang menulis sisi AI-nya, jadi angka 92% Opus bukan karena model mengenali tulisannya sendiri. Versi bahasa Inggris baru dimainkan 14 orang (87 jawaban). Kalau yakin dengan bahasa Inggris Anda, [coba kalahkan Claude](https://quiz.trina.app/?lang=en).
+
 ## Satu thread, tiga balasan
 
 <picture>
@@ -52,7 +56,7 @@
 Dua juri AI (Claude Opus dan Claude Sonnet) melihat semua balasan untuk satu thread sekaligus, masing-masing dengan urutan acaknya sendiri, lalu memberi tiap balasan skor 0–100: seberapa mungkin balasan itu ditulis orang. Ke-28 thread itu diambil dari r/indonesia, r/indotech, r/indonesiabebas, dan r/indowibu. Tidak satu pun dipakai saat menyetel prompt. Prompt skill ini berbahasa Inggris dan tidak diubah sedikit pun untuk bahasa Indonesia. Pembandingnya [humanizer-indonesia](https://github.com/adhiprib/humanizer-indonesia) (360 bintang), humanizer bahasa Indonesia dengan bintang terbanyak di GitHub. Skill itu juga diberi 10 komentar asli dari subreddit yang sama. Kriteria lulus sudah ditetapkan sebelum pengujian. Skor per juri, interval kepercayaan, dan semua teks yang dihasilkan: [benchmark/indonesian-comments/RESULTS.md](benchmark/indonesian-comments/RESULTS.md). Pengujian bahasa Inggris dan Korea ada di [benchmark/RESULTS.md](benchmark/RESULTS.md).
 
 Yang belum terbukti dari angka ini:
-- **Jurinya semua AI.** Belum ada jawaban dari manusia. Untuk itulah ada [kuis](#kuis).
+- **Juri di atas semuanya AI.** Untuk bahasa Korea kini sudah ada jawaban manusia, bahasa Inggris baru mulai. Lihat [Manusia vs Claude](#manusia-vs-claude).
 - **Tidak ada juri GPT.** Pengujian bahasa Inggris dan Korea memakai tiga juri. Di sini hanya Claude Opus dan Claude Sonnet.
 - **Masih sering ketahuan.** Rata-rata komentar asli mendapat 86, community-humanizer 56. Dari 28 thread, Opus hanya sekali menilainya lebih mirip manusia daripada komentar asli, Sonnet empat kali.
 - **Kedua juri berbeda jauh.** Opus memberi community-humanizer rata-rata 46, Sonnet 66. Namun keduanya tetap menempatkannya di atas humanizer-indonesia, dengan selisih 19 dan 29 poin (interval 95% di atas nol).

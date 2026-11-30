@@ -33,6 +33,10 @@
 
 ---
 
+## 真人 vs Claude
+
+韩文版答题有 805 人参与（quiz.trina.app，从 Clien 的帖子和回复点进来），5779 个回答的正确率是 56%。在同样的 42 道题上（真人回答 5141 个，正确率同样是 56%），Claude Opus 有 92% 的题选中了真人写的那条，Claude Sonnet 是 81%。评委把哪条的“真人写的概率”估得更高，就算选了哪条。AI 那条回复都是 Sonnet 写的，所以 Opus 的 92% 并不是认出了自己写的文字。英文版目前只有 14 人参与、87 个回答。英文也有把握的话，[来试试能不能赢过 Claude](https://quiz.trina.app/?lang=en)。
+
 ## 三种回复对比
 
 <picture>
@@ -52,7 +56,7 @@
 两个 AI 评委（Claude Opus、Claude Sonnet）一次看到同一个帖子下的所有回复，顺序按评委各自打乱。评委给每条回复估一个 0–100 的“真人写的概率”。28 个帖子来自 r/China_irl，调提示词时一个都没用过。技能的提示词是英文的，没有为中文改过一个字。对照组是中文 humanizer 里 Star 最多的 [Humanizer-zh](https://github.com/op7418/Humanizer-zh)（约 2.4 万 Star），同样附上这个版块的 10 条真实评论。通过标准在测试前就写好了。每个评委的分数、置信区间和全部生成结果见 [benchmark/chinese-comments/RESULTS.md](benchmark/chinese-comments/RESULTS.md)，英文和韩文测试见 [benchmark/RESULTS.md](benchmark/RESULTS.md)。
 
 这些数字说明不了的：
-- **评委都是 AI。** 还没有真人的判断，[答题](#答题)就是为这个做的。
+- **上面的评委都是 AI。** 韩文已经有真人作答，英文刚开始收集，见[真人 vs Claude](#真人-vs-claude)。
 - **没有 GPT 评委。** 测试方案原本写的是三个评委，GPT 因为用量上限没有跑，所以这里只有 Claude Opus 和 Claude Sonnet 的结果。两个评委下 community-humanizer 都高于 Humanizer-zh（高 32 分和 24 分，95% 区间都在 0 以上）。
 - **多数时候还是能被认出来。** 真实最高赞评论平均 84 分，community-humanizer 是 60 分。28 个帖子里，每个评委各只有 2 次觉得它比真实评论更像真人。
 - **话题比较集中。** 28 个帖子里至少有 11 个在聊同一条新闻（英伟达 CEO 的风波）。

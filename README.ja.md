@@ -33,6 +33,10 @@
 
 ---
 
+## 人間対Claude
+
+韓国語版のクイズには805人が挑戦しました（quiz.trina.app、Clienの投稿や返信から）。回答5,779件の正解率は56%です。同じ42問で比べると（人の回答5,141件、正解率は同じく56%）、人が書いたほうを選べたのはClaude Opusが92%、Claude Sonnetが81%でした。2つの文章のうち「人が書いた確率」を高くつけたほうを、その審査員の答えとしています。AI側の文章はSonnetが書いたので、Opusの92%は自分の文章を見分けた結果ではありません。英語版はまだ14人（回答87件）だけです。英語に自信があれば、[Claudeに勝てるか試してみてください](https://quiz.trina.app/?lang=en)。
+
 ## 同じスレッド、3つの返信
 
 <picture>
@@ -52,7 +56,7 @@
 審査員はClaude OpusとClaude Sonnetの2つのAIです。どちらも1つのスレッドの返信をすべて同時に読み、返信ごとに人が書いた確率を0〜100でつけました。並び順は審査員ごとにランダムです。28件のスレッドはr/newsokur・r/lowlevelaware・r/ja・r/newsokunomoralから集めたもので、プロンプトの調整には1件も使っていません。スキルのプロンプトは英語のままで、日本語向けには1語も変えていません。比較対象は、日本語のhumanizerでいちばんスターが多い[yomiyasu](https://github.com/nanaism/yomiyasu)（スター3,556）です。yomiyasuには、同じsubredditの実際のコメント10件も一緒に渡しました。合格の基準は、テストの前に決めて書き残しています。審査員ごとのスコア、信頼区間、生成したすべての文章は[benchmark/japanese-comments/RESULTS.md](benchmark/japanese-comments/RESULTS.md)にあります。英語と韓国語のテストは[benchmark/RESULTS.md](benchmark/RESULTS.md)をご覧ください。
 
 この数字ではわからないこと：
-- **審査員はすべてAIです。** 人の答えはまだありません。そのために[クイズ](#クイズ)を用意しました。
+- **上の審査員はすべてAIです。** 韓国語では人の答えも集まり、英語は集め始めたところです。[人間対Claude](#人間対claude)をご覧ください。
 - **GPTの審査員はいません。** 英語と韓国語のテストではGPTを含む3つの審査員を使いましたが、ここではClaude OpusとClaude Sonnetの2つだけです。
 - **まだ本物には届きません。** 本物のトップコメントは平均81、community-humanizerは59です。本物より人らしいと判定されたのは、28件のうちOpusで2件、Sonnetで6件でした。
 - **差が小さいsubredditもあります。** r/newsokunomoralでは、Sonnetの採点でyomiyasuをわずかに下回りました（−2.6）。全体ではどちらの審査員でもyomiyasuを上回っています（+24と+17、95%信頼区間はどちらも0より上）。
