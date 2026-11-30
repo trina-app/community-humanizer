@@ -33,6 +33,10 @@
 
 ---
 
+## People vs Claude
+
+805 people took the Korean version of the quiz (quiz.trina.app, via Clien posts and replies) and got 56% of their 5,779 answers right. On the same 42 pairs (5,141 of those answers, people still at 56%), Claude Opus picked the one a person wrote 92% of the time and Claude Sonnet 81%, going by which text each scored as more human. Sonnet wrote the AI side, so Opus's 92% is not a model spotting its own writing. The English version has only 14 people and 87 answers so far: [see if you beat Claude](https://quiz.trina.app/?lang=en).
+
 ## Same thread, three writers
 
 <picture>
@@ -54,7 +58,7 @@ Three AI judges saw every version of a reply at once, each in its own shuffled o
 We ran the same test in Japanese, Chinese, Spanish and Indonesian, with the same English prompts and two judges (Claude Opus and Claude Sonnet): 59 vs 38 against [yomiyasu](https://github.com/nanaism/yomiyasu) on four Japanese subreddits, 60 vs 32 against [Humanizer-zh](https://github.com/op7418/Humanizer-zh) on r/China_irl, 56 vs 33 against humanizer on five Spanish-language subreddits, and 56 vs 32 against [humanizer-indonesia](https://github.com/adhiprib/humanizer-indonesia) on four Indonesian ones. See [日本語](README.ja.md), [中文](README.zh-CN.md), [Español](README.es.md) and [Bahasa](README.id.md).
 
 What this doesn't show:
-- **The judges are all LLMs.** We have no human answers yet. That is what the [quiz](#quiz) is for.
+- **The judges above are all LLMs.** Korean now has human answers too, and English is just starting: see [People vs Claude](#people-vs-claude).
 - **Posts are harder.** Sonnet couldn't tell our posts from the real ones (63 vs 65), but Opus and GPT still spot most of them.
 - **Human-like is not helpful.** Asked which reply they would upvote, the judges more often picked the longer humanizer replies.
 

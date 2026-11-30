@@ -33,6 +33,10 @@
 
 ---
 
+## 사람 vs Claude
+
+퀴즈 한국어판을 805명이 풀었어요(quiz.trina.app, 클리앙 글·댓글). 답 5,779개 중 56%를 맞혔어요. 같은 42문제로 비교하면(사람 답 5,141개, 정답률 56%) Claude Opus는 92%, Claude Sonnet은 81% 진짜를 골랐어요. 두 글 중 "사람이 썼다" 점수를 더 높게 준 쪽을 고른 걸로 쳤어요. AI 쪽 글은 Sonnet이 썼으니, Opus의 92%는 자기 글을 알아본 게 아니에요. 영어판은 아직 14명(답 87개)뿐이에요. 영어도 자신 있다면 [Claude를 이겨 보세요](https://quiz.trina.app/?lang=en).
+
 ## 같은 글, 세 가지 댓글
 
 <picture>
@@ -54,7 +58,7 @@
 일본어·중국어·스페인어·인도네시아어도 같은 영어 프롬프트로 쟀어요(채점자는 Claude Opus·Sonnet 둘). 일본어 서브레딧 4곳에서 [yomiyasu](https://github.com/nanaism/yomiyasu)와 59 대 38, r/China_irl에서 [Humanizer-zh](https://github.com/op7418/Humanizer-zh)와 60 대 32, 스페인어 서브레딧 5곳에서 humanizer와 56 대 33, 인도네시아어 서브레딧 4곳에서 [humanizer-indonesia](https://github.com/adhiprib/humanizer-indonesia)와 56 대 32예요. 자세한 건 [日本語](README.ja.md)·[中文](README.zh-CN.md)·[Español](README.es.md)·[Bahasa](README.id.md) 페이지에 있어요.
 
 이 숫자로 말할 수 없는 것도 있어요.
-- **채점자는 모두 AI예요.** 아직 사람의 답은 없어요. 그래서 [퀴즈](#퀴즈)로 모아요.
+- **위 채점자는 모두 AI예요.** 한국어는 이제 사람의 답도 있고, 영어는 막 모으기 시작했어요. [사람 vs Claude](#사람-vs-claude)를 보세요.
 - **긴 글은 더 어려워요.** Sonnet은 영어 글을 진짜 글과 구별하지 못했지만(63 대 65), Opus와 GPT는 대부분 알아봐요.
 - **사람 같은 것과 도움이 되는 것은 달라요.** "어느 쪽에 공감을 누르겠냐"고 물으면 채점자들은 더 긴 im-not-ai·humanizer 쪽을 더 자주 골랐어요.
 
