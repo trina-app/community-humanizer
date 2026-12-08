@@ -12,7 +12,7 @@ import { claude, block, rng } from '../lib/claude.mjs'
 import * as reddit from '../lib/reddit.mjs'
 import * as clien from '../lib/clien.mjs'
 import * as threads from '../lib/threads.mjs'
-import { LABEL, GUARD, ADDED, types, replyPrompt, replyPick, postPrompt, threadTypes, THREAD_KINDS, THREAD_INTENTS, THREAD_INTENT, THREAD_GUARD, SELF_CLAIM, threadReplyPrompt, threadShorten, threadsPostPrompt, threadsPostShorten, POST_BODY_MAX, POST_PART_MAX, RELAY_ADDED, REPLY_ADDED } from '../lib/prompts.mjs'
+import { LABEL, GUARD, ADDED, types, replyPrompt, replyPick, postPrompt, threadTypes, THREAD_KINDS, THREAD_INTENTS, THREAD_INTENT, THREAD_GUARD, SELF_CLAIM, threadReplyPrompt, threadShorten, threadsPostPrompt, threadsPostShorten, POST_BODY_MAX, POST_PART_MAX, RELAY_ADDED, REPLY_ADDED, recipeTypes, RECIPE_KINDS, threadRecipeReply, threadRecipePick, threadRecipePost, threadRecipeShorten, RECIPE_POST_MAX } from '../lib/prompts.mjs'
 import { replyText, ruleIssues, chars, MAX_REPLY_CHARS } from '../lib/threadcheck.mjs'
 import * as profiles from '../lib/profile.mjs'
 import { loadPersona, DEFAULT_PERSONA } from '../lib/persona.mjs'
@@ -189,19 +189,38 @@ async function threadReply() {
   // the comment's intent decides the reply types (from the caller, else asked of Haiku)
   const intent = THREAD_INTENTS.includes(t.intent) ? t.intent
     : await claude('haiku', THREAD_INTENT(t)).then((a) => THREAD_INTENTS.find((k) => new RegExp(`^\\W*${k}\\b`, 'i').test(a)) ?? 'other', () => 'other')
-  const kinds = THREAD_KINDS[intent]
-  // the persona card (personas/<name>.md): --persona <name>, else the default card if it exists; --persona none for none
+  // the persona card (personas/<name>.md): --persona <name>, else the default card (lib/persona.mjs); --persona none for none
   const card = flag('--persona') === 'none' ? null : loadPersona(flag('--persona') ?? DEFAULT_PERSONA)
-  // the voice: replies Korean AI creators wrote to commenters under their own posts, plus the saved Clien extras
-  let pool = []
-  try { pool = await labelled('threads-ko-ai-replies', () => threads.authorReplies(log, { refresh })) } catch (e) { log(e.message); pool = cacheFile('threads-ko-ai-replies.v2.json') }
-  const samples = [
-    ...pool.filter((c) => !OWN_STORY.test(c.body)).map((c) => ({ type: c.type, text: `댓글: ${c.comment.slice(0, 200)}\n답글: ${c.body.slice(0, 300)}` })),
-    ...cacheFile('threads-ko-ai-extra.json').filter((c) => !OWN_STORY.test(c.body)).map((c) => ({ type: c.type, text: `클리앙 댓글: ${c.body.slice(0, 200)}` })),
-  ]
-  if (samples.length < 3) fail('배울 실제 답글이 아직 부족해요.')
-  // each draft sees the samples of its type first; a second draft of the same type sees them in another order
-  const examples = (k, n) => { const own = samples.filter((s) => s.type === k), r = n % Math.max(1, own.length); return [...own.slice(r), ...own.slice(0, r), ...samples.filter((s) => s.type !== k)].slice(0, 6).map((s) => s.text) }
+  const recipe = card?.style === 'recipe'
+  let kinds, examples, defs
+  if (recipe) {
+    // the recipe: real replies account owners wrote under their own Korean Threads posts (scripts/threads-recipe-samples.mjs),
+    // without the ones that tell the owner's own story; three reply types drawn at the rates those replies show, among
+    // the types that fit the comment, each draft with real replies of its type (as reply() does for Reddit and Clien)
+    const pool = cacheFile('threads-ko-ai-recipe.replies.json').filter((c) => c.type && recipeTypes[c.type] && !OWN_STORY.test(c.body))
+    if (pool.length < 20) fail('배울 실제 스레드 답글이 아직 부족해요. scripts/threads-recipe-samples.mjs로 먼저 만들어 주세요.')
+    defs = recipeTypes
+    const own = (k) => pool.filter((c) => c.type === k)
+    const rates = Object.fromEntries(Object.keys(recipeTypes).map((k) => [k, own(k).length / pool.length]))
+    const allowed = Object.fromEntries(RECIPE_KINDS[intent].map((k) => [k, rates[k]]))
+    kinds = drawTypes(t.comment, allowed, recipeTypes, (k) => own(k))
+    if (!kinds.length) kinds = ['one-liner']
+    while (kinds.length < 3) kinds.push(kinds[kinds.length % Math.max(1, kinds.length)]) // a second draft of a type sees its samples in another order
+    examples = (k, n) => { const xs = own(k), r = (n * 6) % Math.max(1, xs.length); return [...xs.slice(r), ...xs.slice(0, r)].slice(0, 6).map((c) => `댓글: ${c.comment.slice(0, 200)}\n답글: ${c.body.slice(0, 300)}`) }
+  } else {
+    kinds = THREAD_KINDS[intent]
+    defs = threadTypes
+    // the voice: replies Korean AI creators wrote to commenters under their own posts, plus the saved Clien extras
+    let pool = []
+    try { pool = await labelled('threads-ko-ai-replies', () => threads.authorReplies(log, { refresh })) } catch (e) { log(e.message); pool = cacheFile('threads-ko-ai-replies.v2.json') }
+    const samples = [
+      ...pool.filter((c) => !OWN_STORY.test(c.body)).map((c) => ({ type: c.type, text: `댓글: ${c.comment.slice(0, 200)}\n답글: ${c.body.slice(0, 300)}` })),
+      ...cacheFile('threads-ko-ai-extra.json').filter((c) => !OWN_STORY.test(c.body)).map((c) => ({ type: c.type, text: `클리앙 댓글: ${c.body.slice(0, 200)}` })),
+    ]
+    if (samples.length < 3) fail('배울 실제 답글이 아직 부족해요.')
+    // each draft sees the samples of its type first; a second draft of the same type sees them in another order
+    examples = (k, n) => { const own = samples.filter((s) => s.type === k), r = n % Math.max(1, own.length); return [...own.slice(r), ...own.slice(0, r), ...samples.filter((s) => s.type !== k)].slice(0, 6).map((s) => s.text) }
+  }
   const allowed = [t.post, t.source_text ?? '', ...t.context, t.comment].join('\n')
   const sarcastic = intent === 'sarcasm' || intent === 'insult'
   const json = (r) => JSON.parse(r.slice(r.indexOf('{'), r.lastIndexOf('}') + 1))
@@ -220,7 +239,7 @@ async function threadReply() {
   // one draft: write, keep only what is inside <reply>, shorten once if over 80 characters, then the rule checks and the
   // two checks above. Anything that fails is dropped with its reasons.
   const one = async (k, n) => {
-    const raw = await claude(WRITER, threadReplyPrompt(t, threadTypes[k], examples(k, n), block, card))
+    const raw = await claude(WRITER, recipe ? threadRecipeReply(t, defs[k], examples(k, n), block, card.replyPersona) : threadReplyPrompt(t, defs[k], examples(k, n), block, card))
     let text = replyText(raw)
     if (text === null) return { type: k, text: raw.trim(), dropped: ['<reply> 안에 쓴 답글이 없음'] }
     if (chars(text) > MAX_REPLY_CHARS) {
@@ -245,8 +264,18 @@ async function threadReply() {
     // a second round only when fewer than 2 drafts passed, and only for the types that were dropped
     todo = kept.length < 2 ? todo.filter((_, i) => out[i].dropped) : []
   }
-  // the recommended draft first: the shortest one of the type that best fits the comment, then the rest, shortest first
-  kept.sort((a, b) => (b.type === kinds[0]) - (a.type === kinds[0]) || a.chars - b.chars)
+  if (recipe) {
+    // the recipe's pick: Haiku picks the one that reads most like a real Threads user, among the drafts that passed
+    kept.sort((a, b) => a.chars - b.chars)
+    if (kept.length > 1) {
+      const a = await claude('haiku', threadRecipePick(t, kept.map((d) => d.text), block)).catch(() => '1')
+      const k = Math.min(kept.length, Math.max(1, parseInt(a.match(/\d+/)?.[0] ?? '1'))) - 1
+      kept.unshift(...kept.splice(k, 1))
+    }
+  } else {
+    // the recommended draft first: the shortest one of the type that best fits the comment, then the rest, shortest first
+    kept.sort((a, b) => (b.type === kinds[0]) - (a.type === kinds[0]) || a.chars - b.chars)
+  }
   return { kind: 'thread-reply', platform: 'threads', community: '스레드 ko-ai', persona: card?.name ?? null, intent, sarcastic, pick: kept.length ? 0 : -1, recommended: kept.length ? 0 : -1, drafts: kept, dropped }
 }
 
@@ -254,18 +283,22 @@ async function threadReply() {
 // the source author's handle, a link or hashtag, and the writer sounding like they saw or used it themselves
 // ("묻더라고요", "봤는데", "저도"). A post that breaks one is written again, never handed out.
 const FIRST_PERSON = /봤는데|봤어요|봤더니|보니까|써\s?봤|써\s?보니|해\s?봤|(?:^|[^가-힣])(?:저도|제가|저는|나도|내가)(?![가-힣])|더라고|더라구|더군요|던데요/
-function postRuleIssues(parts, handles) {
+// the recipe posts retell what the source did ("Astra로 확인해 보니까 그렇게 나왔대"), which the words above can't tell
+// from the writer's own doing: for them the rule keeps only the first-person words and the witness endings, and the
+// Sonnet check (ADDED: the writer's own situation) judges the rest
+const FIRST_PERSON_RECIPE = /(?:^|[^가-힣])(?:저도|제가|저는|나도|내가)(?![가-힣])|더라고|더라구|더군요|던데요/
+function postRuleIssues(parts, handles, bodyMax = POST_BODY_MAX, firstPerson = FIRST_PERSON) {
   const out = []
   const [body, ...more] = parts
   if (!body) return ['<body> 안에 쓴 본문이 없음']
-  if (chars(body) > POST_BODY_MAX) out.push(`본문 ${chars(body)}자(${POST_BODY_MAX}자 넘음)`)
+  if (chars(body) > bodyMax) out.push(`본문 ${chars(body)}자(${bodyMax}자 넘음)`)
   more.forEach((m, i) => { if (chars(m) > POST_PART_MAX) out.push(`이어지는 글 ${i + 1}: ${chars(m)}자(${POST_PART_MAX}자 넘음)`) })
   const all = parts.join('\n')
   if (/https?:\/\/|www\.|\b[\w-]+\.(com|net|org|ai|io|app|dev|co|kr)\b/i.test(all)) out.push('링크')
   if (/(^|[^\w.])@[\w.]{2,}/.test(all)) out.push('@멘션')
   for (const h of handles) if (new RegExp(`(^|[^\\w])${h.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\w]|$)`, 'i').test(all)) out.push(`계정 아이디: ${h}`)
   if (/(^|\s)#[^\s#]/.test(all)) out.push('해시태그')
-  const fp = all.match(FIRST_PERSON)
+  const fp = all.match(firstPerson)
   if (fp) out.push(`직접 본 것 같은 말: ${fp[0].trim()}`)
   return out
 }
@@ -278,10 +311,14 @@ async function threadsPost(name, title, notes) {
   if (bl) { background ??= bl[1].trim(); notes = notes.replace(bl[0], '').replace(/\n{3,}/g, '\n\n').trim() }
   if (await political(title, `${notes}\n${background ?? ''}`)) fail('정치 글로 보여요. community-humanizer는 정치 글은 쓰지 않아요.')
   const card = flag('--persona') === 'none' ? null : loadPersona(flag('--persona') ?? DEFAULT_PERSONA)
-  // samples: the card's example posts, then short relay and explainer posts by Korean AI accounts saved on this machine
-  // (scripts/threads-post-samples.mjs); the old account samples only when neither exists
-  let samples = [...new Set([...(card?.examples ?? []), ...cacheFile('threads-ko-ai-relay.posts.json')])].slice(0, 15)
-  if (samples.length < 3) {
+  const recipe = card?.style === 'recipe'
+  // samples: the recipe takes six real Korean Threads AI posts of 250 characters or fewer (a recipe card's own example
+  // posts first, then relay posts, then explainers, most liked first; scripts/threads-recipe-samples.mjs), as the measured
+  // post prompt took six real posts of the board. Other cards: the
+  // card's example posts, then short relay and explainer posts (scripts/threads-post-samples.mjs); the old account
+  // samples only when neither exists
+  let samples = recipe ? [...new Set([...(card.examples ?? []), ...cacheFile('threads-ko-ai-recipe.posts.json').map((p) => p.text)])].filter((x) => [...x].length <= 250).slice(0, 6) : [...new Set([...(card?.examples ?? []), ...cacheFile('threads-ko-ai-relay.posts.json')])].slice(0, 15)
+  if (samples.length < 3 && !recipe) {
     const pf = join(CACHE, 'threads-ko-ai.posts.json')
     samples = !refresh && existsSync(pf) && Date.now() - statSync(pf).mtimeMs < 7 * 864e5 ? JSON.parse(readFileSync(pf, 'utf8')) : await threads.posts(log, { refresh }).catch((e) => fail(e.message))
     writeFileSync(pf, JSON.stringify(samples))
@@ -295,15 +332,16 @@ async function threadsPost(name, title, notes) {
   const tries = []
   for (let n = 1; n <= 3; n++) {
     log(n === 1 ? '글을 쓰는 중이에요...' : '규칙이나 사실 검사에 걸려서 한 번 더 써요...')
-    const raw = await claude(WRITER, threadsPostPrompt(title, notes, samples, block, card, background))
+    const raw = await claude(WRITER, recipe ? threadRecipePost(title, notes, samples, block, card.postPersona, background) : threadsPostPrompt(title, notes, samples, block, card, background))
     let body = [...raw.matchAll(/<body>([\s\S]*?)<\/body>/gi)].pop()?.[1].trim() ?? ''
-    const more = [...raw.matchAll(/<more>([\s\S]*?)<\/more>/gi)].map((m) => m[1].trim()).filter(Boolean).slice(0, 2)
-    if (body && chars(body) > POST_BODY_MAX) {
-      const s = [...(await claude(WRITER, threadsPostShorten(facts, body)).catch(() => '')).matchAll(/<body>([\s\S]*?)<\/body>/gi)].pop()?.[1].trim()
+    const more = recipe ? [] : [...raw.matchAll(/<more>([\s\S]*?)<\/more>/gi)].map((m) => m[1].trim()).filter(Boolean).slice(0, 2)
+    const max = recipe ? RECIPE_POST_MAX : POST_BODY_MAX
+    if (body && chars(body) > max) {
+      const s = [...(await claude(WRITER, recipe ? threadRecipeShorten(facts, body) : threadsPostShorten(facts, body)).catch(() => '')).matchAll(/<body>([\s\S]*?)<\/body>/gi)].pop()?.[1].trim()
       if (s) body = s
     }
     const parts = [body, ...more]
-    const rules = postRuleIssues(parts, handles)
+    const rules = postRuleIssues(parts, handles, max, recipe ? FIRST_PERSON_RECIPE : FIRST_PERSON)
     const t = { parts, blocked: rules, notInNotes: null }
     tries.push(t)
     if (rules.length) continue

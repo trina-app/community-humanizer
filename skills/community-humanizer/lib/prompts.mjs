@@ -183,4 +183,65 @@ export const REPLY_ADDED = (t, draft) => `Here is a Threads post that relays new
 
 // a relay post may only say what the source notes say: on top of ADDED (the writer's own situation), any news fact.
 // Won conversions and simple arithmetic on the notes' numbers are fine (2026-12-08 review: "7개 중 2개", 약 12~16억 원).
+// ---------------------------------------------------------------------------------------------------------------------
+// Threads, the recipe card (2026-12-08, the default): the measured Clien recipe moved to Threads with as few changes as
+// possible. Replies: personaKo with only the seat changed (the account owner answering under its own post) and the
+// relay's limits (no experience, nothing it used, no habits, no number outside the post and its source), real replies of
+// the drawn type as samples, three drafts at measured type rates, a pick. Posts: the MESSY post paragraph with the
+// seat changed and "you didn't see or use it yourself" added, real Korean Threads AI posts as samples. The persona
+// paragraphs live in personas/recipe.md; the checks of the card mode above all still run on these drafts.
+
+// labels the samples: a reply the post's author wrote to a comment under their own post (scripts/threads-recipe-samples.mjs)
+export const REPLY_LABEL = `Each numbered item is a comment under a Threads post and the reply the post's author wrote to it. Label each reply (not the comment) with exactly one type:
+- answer: answers the comment with an explanation, advice or steps (more than about 20 words)
+- one-liner: a very short answer or reaction, a name, a link, or a few words (about 20 words or fewer)
+- anecdote: mostly tells the author's own experience or story
+- disagree: pushes back on the comment or corrects it
+- question-back: mainly asks the commenter a question
+- side-point: about something related but not what the comment said
+- agree: agrees with the comment, "right", "same here", with little more
+- joke: humour, sarcasm, a quip
+- thanks: thanks or praise
+- complaint: venting or a rant
+Reply with JSON only, mapping item number to type: {"1":"answer","2":"joke"}`
+
+// DEF.ko with the seat changed (a reply to a comment, not a comment to a post), plus thanks
+export const recipeTypes = {
+  'answer': '설명이 조금 들어간 답',
+  'one-liner': '아주 짧은 답(이름, 몇 단어)',
+  'disagree': '댓글 말에 반대하거나 바로잡는 말',
+  'question-back': '댓글 쓴 사람에게 되묻는 말',
+  'side-point': '댓글이 말하지 않은, 관련된 다른 얘기',
+  'agree': '동의하거나 "그러게요" 정도의 말',
+  'joke': '농담, 비꼬기, 한마디 드립',
+  'complaint': '그 주제에 대한 불평',
+  'thanks': '고맙다는 말이나 칭찬에 짧게 받는 말',
+}
+// which reply types may be drawn for each comment intent; the draw within them follows the measured rates. A praise
+// never gets a rebuttal, a joke never gets a lecture (the 2026-12-08 review of random types).
+export const RECIPE_KINDS = {
+  question: ['answer', 'one-liner', 'question-back', 'side-point'],
+  praise: ['thanks', 'one-liner', 'agree', 'joke'],
+  joke: ['joke', 'one-liner', 'agree'],
+  disagree: ['agree', 'answer', 'one-liner', 'disagree'],
+  sarcasm: ['one-liner', 'agree', 'joke'],
+  insult: ['one-liner', 'agree'],
+  spam: ['one-liner'],
+  takedown: ['one-liner'],
+  other: ['agree', 'one-liner', 'joke', 'answer', 'side-point', 'question-back', 'complaint'],
+}
+
+export function threadRecipeReply(t, typeDef, examples, block, persona) {
+  const point = t.point ? `\n\n글 쓰는 사람이 하고 싶은 말이야. 이 내용을 네 말투로 전해: ${t.point}` : ''
+  return `${threadHead(t)}\n\n이 댓글에 답글을 써.\n\n${persona}${point}\n\n${typeDef}(으)로 써.\n\n다른 한국 스레드 글에서 글쓴이가 자기 글에 달린 댓글에 단 실제 답글 중 이런 종류인 것들이야. 여기 사람들이 쓰는 방식(길이, 말투, 시작과 끝)만 맞추고 내용은 베끼지 마:\n${block(examples)}\n\n${replyTags}`
+}
+
+export const threadRecipePick = (t, drafts, block) => `${threadHead(t)}\n\n답글 ${drafts.length}개가 있어. 실제 스레드 사용자가 쓴 것 같은, AI가 쓰지 않은 것 같은 답글 하나를 골라. 번호만 답해.\n\n${block(drafts)}`
+
+export const RECIPE_POST_MAX = 480
+export function threadRecipePost(title, notes, samples, block, persona, background) {
+  return `스레드에 올릴 글을 써. 남의 소식을 옮기는 글이야.\n\n소식 한 줄: ${title}\n메모(원문에서 가져온 사실, 숫자, 인용):\n${notes}${background ? `\n배경(읽는 사람이 알아야 할 앞 얘기): ${background}` : ''}\n\n${persona} 링크, @멘션, 해시태그, 계정 아이디는 쓰지 마.\n\n한국 스레드에서 AI 얘기를 하는 계정들의 실제 글이야. 여기 사람들이 글 쓰는 방식(길이, 줄 바꿈, 말투)만 맞추고 내용은 베끼지 마:\n${block(samples)}\n\n본문은 <body>와 </body> 사이에 써. 그 밖에 쓴 건 버려져.`
+}
+export const threadRecipeShorten = (notes, body) => `스레드 글이 너무 길어(${[...body].length}자):\n${body}\n\n같은 말투로 ${RECIPE_POST_MAX}자 안으로 줄여. 새 사실은 보태지 마.\n\n바탕이 된 메모:\n${notes}\n\n본문만 <body>와 </body> 사이에 써.`
+
 export const RELAY_ADDED = (title, notes, draft) => `Here are a headline and notes taken from a news source, and a Threads post written from them to relay that news.\n\nHeadline: ${title}\nNotes:\n${notes}\n\nPost:\n${draft}\n\nList each fact in the post that the headline and notes don't support: numbers, names, dates, prices, quotes, what someone did or said, and anything the post says the writer did, used or saw. Rewording, shortening and translating what the notes say is fine and must not be listed, and so are reactions that state no fact. So are a dollar amount converted to won at roughly 1,300 to 1,600 won per dollar, rounding, and simple arithmetic on the notes' own numbers (for example 28% of 7 companies = 2 companies). Quote each one exactly as it appears in the post. Reply with JSON only: {"added": ["..."]}, or {"added": []} if there is none.`

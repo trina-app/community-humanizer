@@ -102,7 +102,7 @@ node skills/community-humanizer/bin/voice.mjs reply <reddit post url> [--point "
 node skills/community-humanizer/bin/voice.mjs post --to r/selfhosted --title "Is a Mac mini enough for Immich?" --notes "400GB of photos, M2 mini 16GB unused, also Jellyfin for 3 people, macOS or Linux on an old PC?"
 ```
 
-There is also a Threads mode for a Korean AI-news account (`thread-reply` and `post --to threads/ko-ai`). It is not measured yet and needs a [ScrapeCreators](https://scrapecreators.com) API key. See [SKILL.md](skills/community-humanizer/SKILL.md).
+There is also a Threads mode for a Korean AI-news account (`thread-reply` and `post --to threads/ko-ai`). It is blind-tested but still well below real Korean Threads writing ([benchmark/threads](benchmark/threads/RESULTS.md)) and needs a [ScrapeCreators](https://scrapecreators.com) API key. See [SKILL.md](skills/community-humanizer/SKILL.md).
 
 </details>
 
