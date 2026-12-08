@@ -365,6 +365,7 @@ async function threadReact(t, card, real) {
     : card.style === 'recipe' ? [card.replyPersona, card.reply].filter(Boolean).join('\n\n')
     : `너는 스레드에서 이런 계정을 운영하고 있어: ${card.persona}\n지금 네 글에 달린 댓글에 답글을 다는 중이야.\n\n답글 말투:\n${card.reply}${card.never ? `\n${card.never}` : ''}`
   const allowed = [t.post, t.source_text ?? '', ...t.context, t.comment].join('\n')
+  const handles = [...String(t.source_text ?? '').matchAll(/(?:글쓴이|[A-Za-z]+ [A-Za-z]+)[ \t]*\(([A-Za-z0-9_.]{3,30})[,)]/g)].map((m) => m[1])
   const json = (x) => JSON.parse(x.slice(x.indexOf('{'), x.lastIndexOf('}') + 1))
   const check = async (text) => {
     try {
@@ -388,6 +389,8 @@ async function threadReact(t, card, real) {
     if (WITNESS.test(text)) rules.push('직접 보거나 써 본 것 같은 말(~던데, ~더라)')
     if (kind === 'question' && /\?|궁금/.test(text)) rules.push('질문에 되묻거나 나도 궁금하다는 말')
     if (echoes(text, t.comment)) rules.push('댓글 말을 되풀이함')
+    // the source author's handle as the notes write it ("글쓴이(gregisenberg)"): never in a reply, as in posts
+    for (const h of handles) if (text.toLowerCase().includes(h.toLowerCase())) rules.push(`원문 계정 아이디: ${h}`)
     const why = rules.length ? rules : await check(text)
     return { type: k, text, chars: chars(text), issues: threadIssues(text), ...(why.length ? { dropped: why } : {}) }
   }
