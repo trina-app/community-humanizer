@@ -9,7 +9,9 @@ import { fileURLToPath } from 'node:url'
 const DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'personas')
 // The card used when --persona isn't given: COMMUNITY_HUMANIZER_PERSONA (so a server, like the reply worker, can switch
 // cards without a code change), else relay-eum. The recipe card (the measured Clien persona moved to Threads) did not
-// pass its pre-registered rule on 2026-12-08 (benchmark/threads/RESULTS.md), so it is opt-in: --persona recipe.
+// pass its pre-registered rule on 2026-12-08 (benchmark/threads/RESULTS.md), so it is opt-in: --persona recipe. Nor did
+// the dalsu character card (benchmark/threads-dalsu/RESULTS.md: posts clearly better on Opus, not clearly on Sonnet;
+// replies no better), so it is opt-in too: --persona dalsu.
 // Two kinds of card:
 //   style: recipe  "## 답글 페르소나" and "## 글 페르소나" paragraphs, used on the recipe path (real Threads samples, types
 //                  at measured rates, a pick); optional "## 답글 말투" / "## 글 말투" rules go right after them. Its example

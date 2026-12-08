@@ -12,6 +12,7 @@ Seven blind tests, run 2026-11-26/27. Each folder has the protocols (written bef
 | `indonesian-comments/` | Indonesian replies, 4 subreddits, against humanizer-indonesia | `judged` (first run, no tuning; Opus and Sonnet only) |
 | `posts/` | English and Korean posts written from notes | `holdout-judged` (main), `holdout-judged-W` (Opus vs Sonnet writing); rounds 1-4 (`judged`-`judged4`) are the development set |
 | `threads/` | Korean Threads replies and posts for an AI-news relay account (2026-12-08): the Threads mode before, the Clien prompt as is, and the recipe card, on the two review sets and on held-out real items | two runs on the review sets, one on the held-out sets; Opus and Sonnet only; real texts kept outside the repo |
+| `threads-dalsu/` | The same four Threads sets: the `relay-eum` and `recipe` cards against the `dalsu` character card (2026-12-08), plus an Opus rule check of every character draft | two runs on every set; Opus and Sonnet only; real texts kept outside the repo |
 
 Judges: GPT (codex CLI), Claude Opus, Claude Sonnet (the Japanese, Chinese, Spanish and Indonesian tests ran without GPT; see their RESULTS.md). Each saw all versions of one post at once, in its own shuffled order, and gave a 0-100 "a person wrote this" probability. Scores are relative within one round: compare arms judged together only.
 
