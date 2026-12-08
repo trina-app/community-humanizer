@@ -27,6 +27,7 @@ const DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'personas')
 //   post_samples, reply_samples: the card's own real-sample files (a name in ~/.cache/community-humanizer, or a ~/ or
 //              absolute path). Without them a card uses the AI pools (threads-ko-ai-recipe.posts.json or
 //              threads-ko-ai-relay.posts.json for posts, threads-ko-replies.v3.json for replies)
+//   stamp:     the start of the card's fixed last line (e.g. 영수증), which the 150-character body cap leaves out
 //   devices:   the card's signature lines, split by " | " (e.g. 본인 피셜 | (실화임) | 작은 글씨 읽어 봄). A post may use
 //              at most one, in about 1 post in 3 (bin/voice.mjs, the 2026-12-08 카피 test: the same devices in every post
 //              were what the judges called the AI tell)
@@ -61,7 +62,7 @@ export function loadPersona(name = DEFAULT_PERSONA) {
   const postMax = Number(meta.post_max) > 0 ? Number(meta.post_max) : null
   const devices = (meta.devices ?? '').split(/\s+\|\s+/).map((x) => x.trim()).filter(Boolean)
   // style "recipe": a persona paragraph for replies and one for posts (the recipe prompts in prompts.mjs), plus any rules
-  return { name, style: meta.style ?? 'card', character: meta.character ?? null, postMax, niche: meta.niche || 'AI', postSamples: meta.post_samples || null, replySamples: meta.reply_samples || null, devices, persona: section('페르소나'), post: section('글 말투'), reply: section('답글 말투'), never: section('하지 않음'), replyPersona: section('답글 페르소나'), postPersona: section('글 페르소나'), examples }
+  return { name, style: meta.style ?? 'card', character: meta.character ?? null, postMax, niche: meta.niche || 'AI', stamp: meta.stamp || null, postSamples: meta.post_samples || null, replySamples: meta.reply_samples || null, devices, persona: section('페르소나'), post: section('글 말투'), reply: section('답글 말투'), never: section('하지 않음'), replyPersona: section('답글 페르소나'), postPersona: section('글 페르소나'), examples }
 }
 
 // the example posts a post on this story may see: none from the same source (its key in the title or notes)

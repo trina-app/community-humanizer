@@ -319,6 +319,10 @@ async function threadReply() {
 // short reaction or a skip does better. So is a question answered with a question ("3단계라는 건 어디서 보신 거예요?"),
 // and a reply that copies the comment back ("그러게요 결재 줄까지 있네요 ㅎㅎ" to "결재 줄까지 있네요 ㅎㅎ").
 const DONT_KNOW = /모르겠|잘\s?몰라|몰라요|모름(?![가-힣])|모르는\s?부분/
+// the same dodge in other words: "원문엔 없음", "원문에 안 나와 있어요" (7 of 30 영수 replies to our comments, 2026-12-08)
+const NOT_IN_SOURCE = /(?:원문|원글|글|공고|기사|영상)(?:에|엔|에는|에도|에서도?)\s?(?:안\s?나와|없|안\s?적혀|안\s?나오|나와\s?있지\s?않|언급이?\s?없)|안\s?나와(?:서|\s?있)|나와\s?있지\s?않/
+// witness endings: the account saw or used it itself ("그래도 2.25달러 치곤 할 만하던데")
+const WITNESS = /던데|더라|더군|더라고|더라구/
 const squash = (s) => String(s).replace(/[\s\p{P}\p{S}ㅋㅎㅠㅜ]+/gu, '')
 function echoes(text, comment) {
   const a = squash(text), b = squash(comment)
@@ -369,6 +373,7 @@ async function threadReact(t, card, real) {
       if (a.banmal === true && sarcastic) why.push('비꼬는 댓글에 반말')
       for (const x of (s.self ?? []).filter(Boolean)) why.push(`계정 주인의 습관이나 경험: ${x}`)
       if (s.undercut === true) why.push('내 글을 스스로 깎음')
+      if (s.shared === true) why.push('댓글 쓴 사람의 경험에 같은 처지인 것처럼 맞장구침')
       return why
     } catch { return ['검사하지 못함'] }
   }
@@ -379,7 +384,9 @@ async function threadReact(t, card, real) {
     }
     const rules = ruleIssues(text, t, allowed)
     if (DONT_KNOW.test(text)) rules.push('모른다는 말(대신 짧은 반응이나 건너뛰기)')
-    if (kind === 'question' && /\?/.test(text)) rules.push('질문에 되묻는 말')
+    if (NOT_IN_SOURCE.test(text)) rules.push('원문에 없다는 말(대신 짧은 반응이나 건너뛰기)')
+    if (WITNESS.test(text)) rules.push('직접 보거나 써 본 것 같은 말(~던데, ~더라)')
+    if (kind === 'question' && /\?|궁금/.test(text)) rules.push('질문에 되묻거나 나도 궁금하다는 말')
     if (echoes(text, t.comment)) rules.push('댓글 말을 되풀이함')
     const why = rules.length ? rules : await check(text)
     return { type: k, text, chars: chars(text), issues: threadIssues(text), ...(why.length ? { dropped: why } : {}) }
@@ -432,7 +439,7 @@ const FIRST_PERSON_RECIPE = /(?:^|[^가-힣])(?:저도|제가|저는|나도|내�
 // The template guard for posts (2026-12-08, the 카피 test; prompts.mjs postGuard). Credit lines are cut, not blocked: the
 // source goes in the first reply. A post is written again when it uses a signature line it wasn't given, more than one,
 // three or more ~임/~함 line ends, or the notes' planned angle word for word.
-const CREDIT = /(?:^|[.。!?]\s*|\n)\s*(?:원글|원문|출처|논문|영상|만든\s?사람|섬\s?주소|링크)[^\n.]{0,12}답글에[^\n]{0,6}$/
+const CREDIT = /(?:^|[.。!?]\s*|\n)\s*(?:원글|원문|원본|출처|논문|영상|만든\s?사람|섬\s?주소|링크)[^\n.]{0,12}답글에[^\n]{0,6}$/
 function noCredit(text) {
   let t = String(text ?? '').trim()
   for (let i = 0; i < 3 && CREDIT.test(t); i++) t = t.replace(CREDIT, '').trim()
@@ -447,9 +454,27 @@ const GENERIC_DEVICES = [
 ]
 const EUM = /(?:임|함|음|됨|김|짐|봄|옴|줌|씀|냄|남|있음|없음)[\s.!?~…ㅋㅎㅠ]*$/
 const ANGLE = /^[ \t]*-?[ \t]*(?:각도|앵글|angle|기획)[^\n:：]{0,30}[:：][ \t]*(.+)$/im
-function templateIssues(body, devices, allowed, angle) {
+// the card's stamp line ("영수증: 본인 피셜") is left out of the device test and of the 150-character cap
+const BEFORE_STAMP_MAX = 150
+function core(body, stamp) {
+  const ls = body.trim().split('\n')
+  const last = ls.at(-1)?.trim() ?? ''
+  return stamp && last.startsWith(stamp) ? ls.slice(0, -1).join('\n').trim() : body.trim()
+}
+// a line that only says who posted it or when ("○○가 12월 7일 올린 글임")
+const FILLER = /^[^\n]{0,30}(?:\d{1,2}월\s?\d{1,2}일|어제|오늘|그저께|방금|며칠 전)[^\n]{0,12}(?:올린|쓴|게시한|남긴|공유한)\s?(?:글|영상|트윗|스레드|포스트)(?:임|이래|이에요|입니다|이라고\s?함)?[.\s]*$/m
+// won amounts: one, rounded (not "7조 5,600억 원", "1,233만 원")
+const WON = /\d[\d,.]*\s?(?:조|억|만|천)?\s?(?:\d[\d,]*\s?(?:억|만|천)\s?)?원/g
+const UNROUNDED = /\d+\s?조\s?\d[\d,]*\s?억|\d+\s?억\s?\d[\d,]{2,}\s?만|\d{1,3}(?:,\d{3})+\s?(?:만\s?)?원/
+function templateIssues(body, devices, allowed, angle, stamp = null, notes = '') {
   const out = []
-  const used = devices.filter((d) => d.test(body))
+  const c = core(body, stamp)
+  if (chars(c) > BEFORE_STAMP_MAX) out.push(`끝 줄 앞 ${chars(c)}자(${BEFORE_STAMP_MAX}자 넘음)`)
+  if (FILLER.test(c)) out.push(`누가 언제 올렸는지만 말하는 줄: ${c.match(FILLER)[0].trim()}`)
+  const won = (c.match(WON) ?? []).filter((w) => !String(notes).includes(w.trim()))
+  if (won.length > 1) out.push(`원으로 바꾼 금액 ${won.length}개(첫 숫자 하나만)`)
+  if (won.some((w) => UNROUNDED.test(w))) out.push('반올림 안 한 원화 금액')
+  const used = devices.filter((d) => d.test(c))
   for (const d of used) if (d !== allowed) out.push(`입버릇: ${d.name}(이번 글에는 안 씀)`)
   const eum = body.split('\n').filter((l) => l.trim() && EUM.test(l.trim())).length
   if (eum >= 3) out.push(`~임·~함으로 끝난 줄 ${eum}개(두 줄까지)`)
@@ -476,7 +501,18 @@ function postRuleIssues(parts, handles, bodyMax = POST_BODY_MAX, firstPerson = F
   return out
 }
 
+// Dates in the notes are often UTC (copied from an API); a Korean post must say the Korean date (2026-12-08 영수 test: 2
+// of 5 posts were a day off). ISO and "UTC" timestamps become KST before the writer or the fact check sees the notes.
+function kstDates(text) {
+  const iso = /(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::\d{2}(?:\.\d+)?)?\s?(?:Z|UTC|\+00:?00)/gi
+  return String(text).replace(iso, (_, y, mo, d, h, mi) => {
+    const t = new Date(Date.UTC(+y, +mo - 1, +d, +h, +mi) + 9 * 3600e3)
+    return `${t.getUTCFullYear()}년 ${t.getUTCMonth() + 1}월 ${t.getUTCDate()}일 ${String(t.getUTCHours()).padStart(2, '0')}:${String(t.getUTCMinutes()).padStart(2, '0')}(한국 시간)`
+  })
+}
+
 async function threadsPost(name, title, notes) {
+  notes = kstDates(notes)
   // threads/ko-ai, or threads/<niche-slug> (threads/marketing, threads/indie, ...): the slug only names the community;
   // what the account talks about and its sample pools come from the card (`niche`, `post_samples`)
   if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) fail('스레드는 threads/ko-ai나 threads/<분야>(영문 소문자, 숫자, -)로 써 주세요.')
@@ -527,7 +563,7 @@ async function threadsPost(name, title, notes) {
   const checkPost = async (t) => {
     t.parts = t.parts.map(noCredit).filter(Boolean)
     t.blocked = postRuleIssues(t.parts, handles, max, firstPerson)
-    if (t.parts[0]) t.blocked.push(...templateIssues(t.parts[0], devices, allowed, angle))
+    if (t.parts[0]) t.blocked.push(...templateIssues(t.parts[0], devices, allowed, angle, card?.stamp ?? null, facts))
     if (t.blocked.length) return t
     const all = t.parts.join('\n\n')
     const [self, relay] = await Promise.all([one(RELAY_SELF(title, facts, all)), one(RELAY_ADDED(title, facts, all))])
@@ -544,8 +580,9 @@ async function threadsPost(name, title, notes) {
     const raw = await claude(WRITER, recipe ? threadRecipePost(title, notes, samples, block, card.postPersona, background, { rules: card.post, own: ownFirst, feedback: guard + feedback, niche: card.niche }) : threadsPostPrompt(title, notes, samples, block, card, background, guard + feedback))
     let body = [...raw.matchAll(/<body>([\s\S]*?)<\/body>/gi)].pop()?.[1].trim() ?? ''
     const more = recipe ? [] : [...raw.matchAll(/<more>([\s\S]*?)<\/more>/gi)].map((m) => m[1].trim()).filter(Boolean).slice(0, 2)
-    if (body && chars(body) > max) {
-      const s = [...(await claude(WRITER, recipe ? threadRecipeShorten(facts, body, max) : threadsPostShorten(facts, body)).catch(() => '')).matchAll(/<body>([\s\S]*?)<\/body>/gi)].pop()?.[1].trim()
+    if (body && (chars(body) > max || chars(core(body, card?.stamp ?? null)) > BEFORE_STAMP_MAX)) {
+      const target = Math.min(max, BEFORE_STAMP_MAX + chars(body) - chars(core(body, card?.stamp ?? null)))
+      const s = [...(await claude(WRITER, recipe ? threadRecipeShorten(facts, body, target) : threadsPostShorten(facts, body)).catch(() => '')).matchAll(/<body>([\s\S]*?)<\/body>/gi)].pop()?.[1].trim()
       if (s) body = s
     }
     const t = await checkPost({ parts: [body, ...more], blocked: [], notInNotes: null })
