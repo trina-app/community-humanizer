@@ -12,21 +12,49 @@ const DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'personas')
 // pass its pre-registered rule on 2026-12-08 (benchmark/threads/RESULTS.md), so it is opt-in: --persona recipe.
 // Two kinds of card:
 //   style: recipe  "## 답글 페르소나" and "## 글 페르소나" paragraphs, used on the recipe path (real Threads samples, types
-//                  at measured rates, a pick); its `examples` posts, if any, go first among the post samples
+//                  at measured rates, a pick); optional "## 답글 말투" / "## 글 말투" rules go right after them. Its example
+//                  posts ("## 예시 글" in the card, then the `examples` file) go first among the post samples
 //   style: card    (default) "## 페르소나" + "## 글 말투" / "## 답글 말투" / "## 하지 않음" voice rules (relay-eum)
 // A card for a reference account (its voice only, never its name, job or experiences) can be either; write it as a
 // recipe card to keep the measured path.
+// Front matter a card may also have:
+//   character: the character's name, written only here; "{이름}" in the card's text becomes it (so a rename is one line)
+//   post_max:  a cap on the post body in characters (default: the mode's own cap)
 export const DEFAULT_PERSONA = process.env.COMMUNITY_HUMANIZER_PERSONA?.trim() || 'relay-eum'
+
+// "## 예시 글": example posts written for the card (ours, so they may live in the repo), split by "<!-- key -->" lines.
+// The key is the source the example relays (an account id); a post from the same source never sees that example, so a
+// new post on that story can't copy it, and a test on that story isn't fed its own answer.
+function ownExamples(text) {
+  const out = []
+  let key = null, lines = []
+  const flush = () => { const t = lines.join('\n').trim(); if (t) out.push({ key, text: t }); lines = [] }
+  for (const l of text.split('\n')) {
+    const m = l.match(/^<!--\s*(.*?)\s*-->\s*$/)
+    if (m) { flush(); key = m[1] || null } else lines.push(l)
+  }
+  flush()
+  return out
+}
 
 export function loadPersona(name = DEFAULT_PERSONA) {
   const f = join(DIR, `${name}.md`)
   if (!existsSync(f)) return null
-  const src = readFileSync(f, 'utf8')
+  let src = readFileSync(f, 'utf8')
   const meta = Object.fromEntries([...(src.match(/^---\n([\s\S]*?)\n---/)?.[1] ?? '').matchAll(/^(\w+):\s*(.*)$/gm)].map((m) => [m[1], m[2].trim()]))
+  if (meta.character) src = src.replaceAll('{이름}', meta.character)
   const section = (h) => src.match(new RegExp(`^## ${h}\\n([\\s\\S]*?)(?=\\n## |(?![\\s\\S]))`, 'm'))?.[1].trim() ?? ''
-  let examples = []
+  // examples: the card's own (with the source key), then the real posts saved on this machine (strings, or {key, text})
+  const examples = ownExamples(section('예시 글'))
   const ex = meta.examples?.replace(/^~(?=\/)/, homedir())
-  if (ex && existsSync(ex)) try { examples = JSON.parse(readFileSync(ex, 'utf8')).map(String).filter(Boolean) } catch {}
-  // style "recipe": a persona paragraph for replies and one for posts, no voice rules (the recipe prompts in prompts.mjs)
-  return { name, style: meta.style ?? 'card', persona: section('페르소나'), post: section('글 말투'), reply: section('답글 말투'), never: section('하지 않음'), replyPersona: section('답글 페르소나'), postPersona: section('글 페르소나'), examples }
+  if (ex && existsSync(ex)) try { for (const x of JSON.parse(readFileSync(ex, 'utf8'))) { const text = String(x?.text ?? x).trim(); if (text) examples.push({ key: x?.key ?? null, text }) } } catch {}
+  const postMax = Number(meta.post_max) > 0 ? Number(meta.post_max) : null
+  // style "recipe": a persona paragraph for replies and one for posts (the recipe prompts in prompts.mjs), plus any rules
+  return { name, style: meta.style ?? 'card', character: meta.character ?? null, postMax, persona: section('페르소나'), post: section('글 말투'), reply: section('답글 말투'), never: section('하지 않음'), replyPersona: section('답글 페르소나'), postPersona: section('글 페르소나'), examples }
+}
+
+// the example posts a post on this story may see: none from the same source (its key in the title or notes)
+export function examplesFor(card, title, notes) {
+  const hay = `${title}\n${notes}`.toLowerCase()
+  return (card?.examples ?? []).filter((x) => !x.key || !hay.includes(x.key.toLowerCase())).map((x) => x.text)
 }

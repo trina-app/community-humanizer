@@ -12,10 +12,10 @@ import { claude, block, rng } from '../lib/claude.mjs'
 import * as reddit from '../lib/reddit.mjs'
 import * as clien from '../lib/clien.mjs'
 import * as threads from '../lib/threads.mjs'
-import { LABEL, GUARD, ADDED, types, replyPrompt, replyPick, postPrompt, threadTypes, THREAD_KINDS, THREAD_INTENTS, THREAD_INTENT, THREAD_GUARD, SELF_CLAIM, threadReplyPrompt, threadShorten, threadsPostPrompt, threadsPostShorten, POST_BODY_MAX, POST_PART_MAX, RELAY_ADDED, REPLY_ADDED, recipeTypes, RECIPE_KINDS, threadRecipeReply, threadRecipePick, threadRecipePost, threadRecipeShorten, RECIPE_POST_MAX } from '../lib/prompts.mjs'
+import { LABEL, GUARD, ADDED, types, replyPrompt, replyPick, postPrompt, threadTypes, THREAD_KINDS, THREAD_INTENTS, THREAD_INTENT, THREAD_GUARD, SELF_CLAIM, threadReplyPrompt, threadShorten, threadsPostPrompt, threadsPostShorten, POST_BODY_MAX, POST_PART_MAX, RELAY_ADDED, REPLY_ADDED, recipeTypes, RECIPE_KINDS, threadRecipeReply, threadRecipePick, threadRecipePost, threadRecipeShorten, RECIPE_POST_MAX, RELAY_SELF, retryNote, threadSafeReply } from '../lib/prompts.mjs'
 import { replyText, ruleIssues, chars, MAX_REPLY_CHARS } from '../lib/threadcheck.mjs'
 import * as profiles from '../lib/profile.mjs'
-import { loadPersona, DEFAULT_PERSONA } from '../lib/persona.mjs'
+import { loadPersona, examplesFor, DEFAULT_PERSONA } from '../lib/persona.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const CACHE = join(homedir(), '.cache', 'community-humanizer')
@@ -238,10 +238,10 @@ async function threadReply() {
   }
   // one draft: write, keep only what is inside <reply>, shorten once if over 80 characters, then the rule checks and the
   // two checks above. Anything that fails is dropped with its reasons.
-  const one = async (k, n) => {
-    const raw = await claude(WRITER, recipe ? threadRecipeReply(t, defs[k], examples(k, n), block, card.replyPersona) : threadReplyPrompt(t, defs[k], examples(k, n), block, card))
-    let text = replyText(raw)
-    if (text === null) return { type: k, text: raw.trim(), dropped: ['<reply> 안에 쓴 답글이 없음'] }
+  // a recipe card's reply paragraph, plus its "## 답글 말투" rules when it has them
+  const replyPersona = recipe ? [card.replyPersona, card.reply].filter(Boolean).join('\n\n') : null
+  // the checks on a written reply: shorten once if over 80 characters, then the rule checks and the two checks above
+  const finish = async (k, text) => {
     if (chars(text) > MAX_REPLY_CHARS) {
       const s = replyText(await claude(WRITER, threadShorten(t, text)).catch(() => ''))
       if (s) text = s
@@ -250,12 +250,21 @@ async function threadReply() {
     const why = rules.length ? rules : await check(text)
     return { type: k, text, chars: chars(text), issues: threadIssues(text), ...(why.length ? { dropped: why } : {}) }
   }
+  // one draft: write (told what the dropped drafts failed for, from the second round on), keep only what is inside <reply>,
+  // then the checks. Anything that fails is dropped with its reasons.
+  const one = async (k, n, feedback = '') => {
+    const raw = await claude(WRITER, recipe ? threadRecipeReply(t, defs[k], examples(k, n), block, replyPersona, feedback) : threadReplyPrompt(t, defs[k], examples(k, n), block, card, feedback))
+    const text = replyText(raw)
+    if (text === null) return { type: k, text: raw.trim(), dropped: ['<reply> 안에 쓴 답글이 없음'] }
+    return finish(k, text)
+  }
   const same = (s) => s.replace(/[\s\p{P}\p{S}]+/gu, '')
   const kept = [], dropped = []
   let todo = kinds.map((k, i) => [k, i])
   for (let round = 1; round <= 2 && todo.length; round++) {
     log(round === 1 ? `댓글 종류: ${intent}. 답글 ${todo.length}개를 쓰는 중이에요(${todo.map(([k]) => k).join(', ')})...` : '검사에 걸린 답글을 한 번 더 써요...')
-    const out = await Promise.all(todo.map(([k, i]) => one(k, i + (round - 1) * 3)))
+    const feedback = round === 1 ? '' : retryNote('답글', dropped.slice(-3).map((d) => ({ text: d.text, why: d.dropped })))
+    const out = await Promise.all(todo.map(([k, i]) => one(k, i + (round - 1) * 3, feedback)))
     // the same reply twice gives the assistant nothing to choose from (2026-12-08: 4 of 15 cases had a twin)
     for (const d of out) {
       if (!d.dropped && kept.some((x) => same(x.text) === same(d.text))) d.dropped = ['앞 답글과 같음']
@@ -263,6 +272,27 @@ async function threadReply() {
     }
     // a second round only when fewer than 2 drafts passed, and only for the types that were dropped
     todo = kept.length < 2 ? todo.filter((_, i) => out[i].dropped) : []
+  }
+  // Still nothing (2026-12-08: 2 of 40 comments): one last, plain try that sees every dropped draft and why, which may
+  // also answer with a reason not to reply. Either a draft that passed every check, or an explicit skip with the reason.
+  let skip = null
+  if (!kept.length) {
+    log('모두 검사에 걸려서 가장 짧고 안전한 답글을 한 번 더 써요...')
+    const failed = dropped.slice(-6).map((d) => ({ text: d.text, why: d.dropped }))
+    const raw = await claude(WRITER, threadSafeReply(t, replyPersona, failed)).catch(() => '')
+    const no = raw.match(/<skip>([\s\S]*?)<\/skip>/i)?.[1].trim()
+    const text = replyText(raw)
+    if (text && !no) {
+      const d = await finish('safe', text)
+      if (d.dropped) dropped.push(d)
+      else kept.push(d)
+    }
+    if (!kept.length) {
+      const reasons = [...new Set(dropped.flatMap((d) => d.dropped))]
+      skip = no
+        ? { by: 'writer', reason: no }
+        : { by: 'checks', reason: `쓴 답글 ${dropped.length}개가 모두 검사에 걸렸어요(${reasons.slice(0, 3).join(' / ')}). 이 댓글에는 답하지 않는 게 좋겠어요.` }
+    }
   }
   if (recipe) {
     // the recipe's pick: Haiku picks the one that reads most like a real Threads user, among the drafts that passed
@@ -276,7 +306,7 @@ async function threadReply() {
     // the recommended draft first: the shortest one of the type that best fits the comment, then the rest, shortest first
     kept.sort((a, b) => (b.type === kinds[0]) - (a.type === kinds[0]) || a.chars - b.chars)
   }
-  return { kind: 'thread-reply', platform: 'threads', community: '스레드 ko-ai', persona: card?.name ?? null, intent, sarcastic, pick: kept.length ? 0 : -1, recommended: kept.length ? 0 : -1, drafts: kept, dropped }
+  return { kind: 'thread-reply', platform: 'threads', community: '스레드 ko-ai', persona: card?.name ?? null, intent, sarcastic, pick: kept.length ? 0 : -1, recommended: kept.length ? 0 : -1, drafts: kept, dropped, ...(skip ? { skip } : {}) }
 }
 
 // Blocking rules for a Threads post (2026-12-08 review): a body over 150 characters, a part over 480, an @mention or
@@ -312,12 +342,17 @@ async function threadsPost(name, title, notes) {
   if (await political(title, `${notes}\n${background ?? ''}`)) fail('정치 글로 보여요. community-humanizer는 정치 글은 쓰지 않아요.')
   const card = flag('--persona') === 'none' ? null : loadPersona(flag('--persona') ?? DEFAULT_PERSONA)
   const recipe = card?.style === 'recipe'
-  // samples: the recipe takes six real Korean Threads AI posts of 250 characters or fewer (a recipe card's own example
-  // posts first, then relay posts, then explainers, most liked first; scripts/threads-recipe-samples.mjs), as the measured
-  // post prompt took six real posts of the board. Other cards: the
-  // card's example posts, then short relay and explainer posts (scripts/threads-post-samples.mjs); the old account
-  // samples only when neither exists
-  let samples = recipe ? [...new Set([...(card.examples ?? []), ...cacheFile('threads-ko-ai-recipe.posts.json').map((p) => p.text)])].filter((x) => [...x].length <= 250).slice(0, 6) : [...new Set([...(card?.examples ?? []), ...cacheFile('threads-ko-ai-relay.posts.json')])].slice(0, 15)
+  // the card's example posts, without any that relay the same source as this post (its key in the title or notes)
+  const own = examplesFor(card, title, notes)
+  // samples: the recipe takes six real Korean Threads AI posts of 250 characters or fewer (relay posts, then explainers,
+  // most liked first; scripts/threads-recipe-samples.mjs), as the measured post prompt took six real posts of the board;
+  // a recipe card with three or more example posts of its own takes those instead (up to ten). Other cards: the card's
+  // example posts, then short relay and explainer posts (scripts/threads-post-samples.mjs); the old account samples only
+  // when neither exists
+  const ownFirst = recipe && own.length >= 3
+  let samples = ownFirst ? [...new Set(own)].slice(0, 10)
+    : recipe ? [...new Set([...own, ...cacheFile('threads-ko-ai-recipe.posts.json').map((p) => p.text)])].filter((x) => [...x].length <= 250).slice(0, 6)
+    : [...new Set([...own, ...cacheFile('threads-ko-ai-relay.posts.json')])].slice(0, 15)
   if (samples.length < 3 && !recipe) {
     const pf = join(CACHE, 'threads-ko-ai.posts.json')
     samples = !refresh && existsSync(pf) && Date.now() - statSync(pf).mtimeMs < 7 * 864e5 ? JSON.parse(readFileSync(pf, 'utf8')) : await threads.posts(log, { refresh }).catch((e) => fail(e.message))
@@ -325,37 +360,64 @@ async function threadsPost(name, title, notes) {
   }
   if (samples.length < 3) fail('배울 실제 스레드 글이 아직 부족해요.')
   // the source author's handle, as the notes write it ("글쓴이(handle)", "Name Surname(handle)"): never in the post
-  const handles = [...notes.matchAll(/(?:글쓴이|[A-Za-z]+ [A-Za-z]+)[ \t]*\(([A-Za-z0-9_.]{3,30})[,)]/g)].map((m) => m[1])
+  // A handle that is also the company's name in the headline ("Cohere, ... 공개" by cohere) is a name, not a handle.
+  const handles = [...notes.matchAll(/(?:글쓴이|[A-Za-z]+ [A-Za-z]+)[ \t]*\(([A-Za-z0-9_.]{3,30})[,)]/g)].map((m) => m[1]).filter((h) => !title.toLowerCase().includes(h.toLowerCase()))
   const facts = background ? `${notes}\n배경: ${background}` : notes
-  // the existing check (the writer's own situation: blocks) and a relay check (any news fact: write again, then report)
+  // the writer's own experience or credentials (blocks; RELAY_SELF, which lets reactions and opinions through) and a relay
+  // check (any news fact the notes don't support: write again, then report)
   const one = async (prompt) => { try { const r = await claude('sonnet', prompt); return JSON.parse(r.slice(r.indexOf('{'), r.lastIndexOf('}') + 1)).added.filter(Boolean) } catch { return null } }
+  const max = card?.postMax ?? (recipe ? RECIPE_POST_MAX : POST_BODY_MAX)
+  const firstPerson = recipe ? FIRST_PERSON_RECIPE : FIRST_PERSON
+  const checkPost = async (t) => {
+    t.blocked = postRuleIssues(t.parts, handles, max, firstPerson)
+    if (t.blocked.length) return t
+    const all = t.parts.join('\n\n')
+    const [self, relay] = await Promise.all([one(RELAY_SELF(title, facts, all)), one(RELAY_ADDED(title, facts, all))])
+    if (self?.length) { t.blocked = self.map((x) => `글쓴이가 겪은 일처럼 쓴 말: ${x}`); t.quotes = self }
+    t.notInNotes = self === null && relay === null ? null : relay ?? []
+    return t
+  }
   const tries = []
   for (let n = 1; n <= 3; n++) {
     log(n === 1 ? '글을 쓰는 중이에요...' : '규칙이나 사실 검사에 걸려서 한 번 더 써요...')
-    const raw = await claude(WRITER, recipe ? threadRecipePost(title, notes, samples, block, card.postPersona, background) : threadsPostPrompt(title, notes, samples, block, card, background))
+    // from the second try on, the writer is told what the try before it was blocked for or added
+    const last = tries.at(-1)
+    const feedback = last ? retryNote('글', [{ text: last.parts.join('\n'), why: [...last.blocked, ...(last.notInNotes ?? []).map((x) => `메모에 없는 내용: ${x}`)] }]) : ''
+    const raw = await claude(WRITER, recipe ? threadRecipePost(title, notes, samples, block, card.postPersona, background, { rules: card.post, own: ownFirst, feedback }) : threadsPostPrompt(title, notes, samples, block, card, background, feedback))
     let body = [...raw.matchAll(/<body>([\s\S]*?)<\/body>/gi)].pop()?.[1].trim() ?? ''
     const more = recipe ? [] : [...raw.matchAll(/<more>([\s\S]*?)<\/more>/gi)].map((m) => m[1].trim()).filter(Boolean).slice(0, 2)
-    const max = recipe ? RECIPE_POST_MAX : POST_BODY_MAX
     if (body && chars(body) > max) {
-      const s = [...(await claude(WRITER, recipe ? threadRecipeShorten(facts, body) : threadsPostShorten(facts, body)).catch(() => '')).matchAll(/<body>([\s\S]*?)<\/body>/gi)].pop()?.[1].trim()
+      const s = [...(await claude(WRITER, recipe ? threadRecipeShorten(facts, body, max) : threadsPostShorten(facts, body)).catch(() => '')).matchAll(/<body>([\s\S]*?)<\/body>/gi)].pop()?.[1].trim()
       if (s) body = s
     }
-    const parts = [body, ...more]
-    const rules = postRuleIssues(parts, handles, max, recipe ? FIRST_PERSON_RECIPE : FIRST_PERSON)
-    const t = { parts, blocked: rules, notInNotes: null }
+    const t = await checkPost({ parts: [body, ...more], blocked: [], notInNotes: null })
     tries.push(t)
-    if (rules.length) continue
-    const all = parts.join('\n\n')
-    const [self, relay] = await Promise.all([one(ADDED(title, facts, all)), one(RELAY_ADDED(title, facts, all))])
-    if (self?.length) t.blocked = self.map((x) => `글쓴이가 겪은 일처럼 쓴 말: ${x}`)
-    t.notInNotes = self === null && relay === null ? null : relay ?? []
     if (!t.blocked.length && t.notInNotes?.length === 0) break
   }
-  const ok = tries.filter((t) => !t.blocked.length).sort((a, b) => (a.notInNotes?.length ?? 99) - (b.notInNotes?.length ?? 99))[0]
+  let ok = tries.filter((t) => !t.blocked.length).sort((a, b) => (a.notInNotes?.length ?? 99) - (b.notInNotes?.length ?? 99))[0]
+  // Every try blocked (2026-12-08: 2 of 18 posts): take the try with the fewest problems, drop the lines that carry them
+  // (the quoted words, a link, @mention, hashtag, handle or first-person word) and check what is left once more. Either a
+  // post that passed every check, or an explicit skip with the reason.
+  let repaired = false
+  if (!ok) {
+    const best = [...tries].filter((t) => t.parts[0]).sort((a, b) => a.blocked.length - b.blocked.length)[0]
+    if (best) {
+      const bad = (l) => (best.quotes ?? []).some((q) => q && (l.includes(q) || q.includes(l.trim()))) || firstPerson.test(l) || /https?:\/\/|www\.|(^|[^\w.])@[\w.]{2,}|(^|\s)#[^\s#]/.test(l) || handles.some((h) => l.toLowerCase().includes(h.toLowerCase()))
+      const parts = best.parts.map((p) => p.split('\n').filter((l) => !bad(l)).join('\n').replace(/\n{3,}/g, '\n\n').trim()).filter(Boolean)
+      if (parts[0] && parts[0].split('\n').filter((l) => l.trim()).length >= 2 && parts.join('\n') !== best.parts.join('\n')) {
+        log('모두 걸려서 문제 된 줄을 빼고 한 번 더 검사해요...')
+        const t = await checkPost({ parts, blocked: [], notInNotes: null })
+        if (!t.blocked.length) { ok = t; repaired = true }
+      }
+    }
+  }
   const base = { kind: 'post', platform: 'threads', community: '스레드 ko-ai', title, persona: card?.name ?? null, background }
-  if (!ok) return { ...base, pick: -1, drafts: [], blocked: tries.at(-1).blocked, rejected: tries.map((t) => ({ parts: t.parts, blocked: t.blocked })) }
+  if (!ok) {
+    const reasons = [...new Set(tries.flatMap((t) => t.blocked))]
+    return { ...base, pick: -1, drafts: [], blocked: tries.at(-1).blocked, rejected: tries.map((t) => ({ parts: t.parts, blocked: t.blocked })), skip: { by: 'checks', reason: `쓴 글 ${tries.length}개가 모두 규칙 검사에 걸렸어요(${reasons.slice(0, 3).join(' / ')}). 메모를 줄이거나 이 소식은 넘겨 주세요.` } }
+  }
   const text = ok.parts.join('\n\n')
-  return { ...base, pick: 0, drafts: [{ type: 'post', text: ok.parts[0], parts: ok.parts, chars: ok.parts.map(chars), issues: threadIssues(text) }], notInNotes: ok.notInNotes, tries: tries.length }
+  return { ...base, pick: 0, drafts: [{ type: 'post', text: ok.parts[0], parts: ok.parts, chars: ok.parts.map(chars), issues: threadIssues(text), ...(repaired ? { repaired: true } : {}) }], notInNotes: ok.notInNotes, tries: tries.length, attempts: tries.map((t) => ({ parts: t.parts, blocked: t.blocked, notInNotes: t.notInNotes })) }
 }
 
 // measure a community and write communities/<platform>/<name>.json, keeping the rules already written there
@@ -382,8 +444,10 @@ if (asJson) console.log(JSON.stringify(res, null, 1))
 else if (res.platform === 'threads') {
   const d = res.drafts[res.pick]
   if (d) console.log(d.parts ? d.parts.join('\n\n--- 이어지는 글 ---\n\n') : d.text)
+  else if (res.skip) console.error(`건너뛰어요: ${res.skip.reason}`)
   else if (res.kind === 'post') console.error(`규칙 검사를 통과한 글이 없어요(${(res.blocked ?? []).join(', ')}). 메모를 줄이거나 다시 해 주세요.`)
   else console.error('검사를 통과한 답글이 없어요. 이 댓글에는 직접 답하거나 답하지 않는 게 좋겠어요.')
+  if (d?.repaired) console.error('\n(모든 시도가 규칙에 걸려서, 문제 된 줄을 뺀 글이에요. 꼭 읽어 보고 올려 주세요.)')
   if (d?.issues.length) console.error(`\n(고칠 것: ${d.issues.join(', ')})`)
   if (res.dropped?.length) { console.error('\n--- 검사에 걸려서 뺀 답글 ---'); for (const r of res.dropped) console.error(`[${r.type}] ${r.text}\n(${r.dropped.join(' / ')})\n`) }
   const rest = res.drafts.filter((_, i) => i !== res.pick)
