@@ -75,35 +75,112 @@ export function postPrompt(lang, place, title, notes, samples, block) {
 // Threads (2026-12-08): NOT measured yet. Written for a Korean AI-news relay account on Threads, which posts news from
 // other sources and answers comments under its own posts. No blind test has been run on anything below.
 
-// reply types for an account answering comments on its own post: the Korean ones above, plus thanks (common there)
-export const threadTypes = { ...DEF.ko, thanks: '고맙다는 말이나 칭찬에 짧게 고마워하는 답' }
+// Reply types for an account answering comments under its own post (2026-12-08 review fix). The reply type follows the
+// comment: a joke gets a joke back, praise gets thanks, a question gets an answer. "disagree" is gone: it made the
+// account argue against its own post. Real Threads replies have a median of 17 characters, so every type is short.
+export const threadTypes = {
+  'answer': '물은 것에 대한 짧은 답. 글이나 원문에 답이 있으면 그 내용만 짧게, 없으면 모른다고만',
+  'one-liner': '몇 단어짜리 아주 짧은 한마디',
+  'joke': '댓글 드립을 받아서 한 번 비튼 짧은 농담. 댓글 말을 되풀이하지 말고',
+  'agree': '댓글 말에 맞다고 짧게 받는 말. 해명이나 훈계는 빼고',
+  'thanks': '칭찬이나 고맙다는 말에 짧게 고마워하는 답',
+}
 
-const personaThreadReply = `너는 스레드에서 해외 AI 소식을 한국어로 옮겨 전하는 계정을 직접 운영하고 있고, 지금 네 글에 달린 댓글에 답글을 다는 중이야. 폰으로 짧게, 평소 치는 대로 써. 인사, 요약, 마무리 정리는 하지 마. 링크와 @멘션은 넣지 마. 말투는 댓글을 따라가: 댓글이 반말이고 분명히 친근할 때만 반말로 쓰고, 그 밖에는 해요체로 써. 네 글과 원문에 있는 것만 말해. 둘 다에 없는 사실, 숫자, 이름, 날짜는 절대 지어내지 말고, 원문이 여러 개를 한꺼번에 말하면(예: "A와 B가 C/D로") 어느 게 어느 건지 짝지어 말하지 말고, 네가 직접 써 봤거나 겪은 일도 지어내지 마. 글에 없는 걸 물으면 원문에 있는 내용만 짧게 말하고, 원문에도 없으면 아는 척하지 말고 글 끝에 단 원문을 보라고 해. 비꼬는 댓글에는 발끈하거나 길게 해명하지 말고 짧게 받아. 어울리면 건조하게 조금 웃겨도 돼.`
+// which reply types fit each comment intent, best first. The first one is the type of the recommended draft.
+export const THREAD_KINDS = {
+  question: ['answer', 'one-liner', 'answer'],
+  praise: ['thanks', 'one-liner', 'thanks'],
+  joke: ['joke', 'one-liner', 'joke'],
+  disagree: ['agree', 'answer', 'one-liner'],
+  sarcasm: ['one-liner', 'agree', 'joke'],
+  insult: ['one-liner', 'agree'],
+  spam: ['one-liner'],
+  takedown: ['one-liner'],
+  other: ['agree', 'one-liner', 'joke'],
+}
+export const THREAD_INTENTS = Object.keys(THREAD_KINDS)
 
-// in: { post, source_text, comment, context: [earlier comments, oldest first], point }
+// The persona: a card from personas/<name>.md when there is one (2026-12-08: a concrete voice built from a real
+// reference account, voice only), else the plain "you run this account". The rules after it hold either way.
+const replyRules = (card) => `${card ? '' : `- 말투: 댓글이 반말이고 분명히 친근하면 반말, 그 밖에는 해요체로 써.\n`}- 사실: 네 글과 원문에 있는 것만 말해. 둘 다에 없는 사실, 숫자, 이름, 날짜는 지어내지 마. 원문이 여러 개를 한꺼번에 말하면(예: "A와 B가 C/D로") 어느 게 어느 건지 짝지어 말하지 마.
+- 너에 대한 말: 이 계정은 남의 소식을 옮기기만 해. 네가 평소 어디서 소식을 보는지, 얼마나 빨리 올리는지 같은 습관, 네가 써 보거나 겪은 일, "처음 알았다", "처음엔 그건 줄 알았다" 같은 경험은 지어내지 마.
+- 글에 없는 걸 물으면: 글이나 원문에 답이 있으면 그것만 짧게 말하고, 없으면 모른다고만 짧게 해. 원문을 보라고 하지 마. 링크나 출처를 달라는 댓글에만 글 끝에 달아 뒀다고 해.
+- 네 글을 스스로 깎지 마: 댓글이 그렇게 말하지 않았는데 글이 틀렸다, 믿기 이르다, 성급했다는 말은 하지 마.
+- "짚어주셔서 감사해요", "댓글 감사해요", "정리해주셔서 감사해요", "좋은 질문이에요" 같은 고객센터 말투는 쓰지 마.
+- 댓글 드립을 그대로 따라 하고 ㅋㅋ만 붙이지 마.${card ? '' : ' ㅋㅋ, ㅎㅎ는 웃자고 한 댓글에만, 그것도 가끔 써.'}
+- 비꼬는 댓글에는 발끈하거나 해명하지 말고 짧게 받아. 어울리면 건조하게 조금 웃겨도 돼.`
+const personaThreadReply = (card) => card
+  ? `너는 스레드에서 이런 계정을 운영하고 있어: ${card.persona}\n지금 네 글에 달린 댓글에 답글을 다는 중이야. 폰으로 대충 치듯이 짧게 써. 보통 한 문장, 40자 안쪽이고 더 짧아도 돼. 80자는 넘기지 마. 설명을 덧붙이거나 인사, 요약, 마무리 정리를 하지 마. 링크와 @멘션은 넣지 마.\n\n답글 말투:\n${card.reply}\n\n지킬 것:\n${replyRules(card)}\n${card.never}`
+  : `너는 스레드에서 해외 AI 소식을 한국어로 옮겨 전하는 계정을 운영하고 있고, 지금 네 글에 달린 댓글에 답글을 다는 중이야. 폰으로 대충 치듯이 짧게 써. 보통 한 문장, 40자 안쪽이고 더 짧아도 돼. 80자는 넘기지 마. 설명을 덧붙이거나 인사, 요약, 마무리 정리를 하지 마. 링크와 @멘션은 넣지 마.\n${replyRules(null)}`
+
+// the reply goes between <reply> tags; anything outside them is thrown away (2026-12-08: the writer's English notes
+// about 반말 vs 해요체 came out in front of the reply, 3 of 84 drafts)
+const replyTags = `답글은 <reply>와 </reply> 사이에만 써. 그 밖에 쓴 건 버려져. 말투나 규칙을 따져 본 메모는 어디에도 쓰지 마.`
+
+// in: { post, source_text, comment, context: [earlier comments, oldest first], point, intent }
 const threadHead = (t) => `네 스레드 글:\n${t.post}${t.source_text ? `\n\n이 글의 바탕이 된 원문(글 끝에 링크로 달려 있어):\n${t.source_text}` : ''}${t.context?.length ? `\n\n앞서 달린 댓글들(오래된 것부터):\n${t.context.map((c) => `- ${c}`).join('\n')}` : ''}\n\n답할 댓글:\n${t.comment}`
 
-export function threadReplyPrompt(t, typeDef, examples, block, fromClien) {
+export function threadReplyPrompt(t, typeDef, examples, block, card) {
   const point = t.point ? `\n\n하고 싶은 말이야. 이 내용을 네 말투로 전해: ${t.point}` : ''
-  const ex = fromClien
-    ? `클리앙 모두의공원에 달린 실제 댓글 중 이런 종류인 것들이야. 길이, 말투, 시작과 끝만 맞추고 내용은 베끼지 마`
-    : `스레드에서 AI 얘기를 쓰는 다른 한국 계정 주인들이 자기 글에 달린 댓글에 실제로 단 답글이야(이런 종류인 것부터). 길이, 말투, 시작과 끝만 맞추고 내용은 베끼지 마`
-  return `${threadHead(t)}\n\n이 댓글에 답글을 써.\n\n${personaThreadReply}${point}\n\n${typeDef}(으)로 써.\n\n${ex}:\n${block(examples)}\n\n답글 내용만 답해.`
+  const ex = `실제 사람들이 쓴 짧은 답글과 댓글이야. "댓글/답글"은 AI 얘기를 쓰는 한국 스레드 계정 주인이 자기 글에 달린 댓글에 단 답글이고, "클리앙 댓글"은 클리앙에 달린 짧은 댓글이야. 이런 종류인 것부터 보여 줄게. 길이, 말투, 시작과 끝만 맞추고 내용은 베끼지 마`
+  return `${threadHead(t)}\n\n이 댓글에 답글을 써.\n\n${personaThreadReply(card)}${point}\n\n${typeDef}(으)로 써.\n\n${ex}:\n${block(examples)}\n\n${replyTags}`
 }
 
-export const threadReplyPick = (t, drafts, block) => `${threadHead(t)}\n\n이 댓글에 단 답글 ${drafts.length}개가 있어. 이 계정 주인이 폰으로 직접 단 것 같은, AI가 쓰지 않은 것 같은 답글 하나를 골라. 번호만 답해.\n\n${block(drafts)}`
+// one more try for a draft over 80 characters
+export const threadShorten = (t, text) => `${threadHead(t)}\n\n이 댓글에 네가 쓴 답글이 너무 길어:\n${text}\n\n같은 말투로 40자 안쪽까지 줄여. 할 말 하나만 남기고 설명은 빼. 새 사실은 보태지 마. ${replyTags}`
 
-export function threadsPostPrompt(title, notes, samples, block) {
-  return `스레드에 올릴 글을 써.\n\n제목: ${title}\n메모(원문에서 가져온 사실, 숫자, 인용):\n${notes}\n\n너는 스레드에서 해외 AI 소식을 한국어로 옮겨 전하는 계정을 운영하고 있어. 이 글은 남의 소식을 전하는 글이야. 네가 직접 써 보거나 보거나 겪은 것처럼 쓰지 마. 폰으로 빨리 치는 것처럼, 깔끔한 도입 말고 제목의 사실부터 첫 줄에 써(제목은 따로 올라가지 않아). 그다음은 생각나는 순서대로 쓰고, 얘기마다 길이를 맞추지 마. 메모에 있는 사실, 숫자, 인용만 쓰고, 없는 사실, 숫자, 이름, 날짜, 배경, 전망은 절대 보태지 마. 링크, @멘션, 해시태그는 쓰지 마. 아래 실제 글들이 쓰지 않으면 제목 줄, 굵게, 목록은 쓰지 마. 끝에 정리는 붙이지 마. 공백까지 480자 안으로 써.\n\n스레드에서 AI 얘기를 쓰는 한국 계정들의 실제 글이야. 줄 바꿈, 길이, 말투만 맞추고 내용은 베끼지 마:\n${block(samples)}\n\n본문만 답해.`
+// the comment's intent, asked only when the caller didn't pass it
+export const THREAD_INTENT = (t) => `A Korean comment under a Threads post that relays AI news:\n\n${t.comment}\n\nWhich one fits it best? question, praise, joke (a playful 드립 or wordplay that laughs along), disagree, sarcasm (hostile or mocking: 비꼼, 조롱 toward the post, the account or the people in the news), insult, spam, takedown (asks to delete, or a copyright or credit complaint), other. Answer with the word only.`
+
+// The shared GUARD asks Haiku about a whole post and refuses anything that isn't a clear no, which caught a joke about
+// AI taking jobs (2026-12-08). For Threads replies only elections, politicians, parties and government political
+// decisions count, and only a clear yes refuses.
+export const THREAD_GUARD = (text) => `Is this text about politics: elections, politicians, political parties, or a government's political decisions? Talk about companies, jobs, pay, AI, money or the world in general is not politics unless it is about one of those. Answer with one word, yes or no.\n\n${text}`
+
+// The account only relays news: a reply must not tell its habits, sources, tools or first impressions, and must not
+// cast doubt on its own post unprompted. Asked on its own, because REPLY_ADDED let "주로 X에서 봐요 … 바로 옮겼어요"
+// through once and caught a near copy another time (2026-12-08).
+export const SELF_CLAIM = (t, draft) => `Here is a Threads post that relays someone else's news, a comment under it, and a reply the account owner wrote to that comment. The account only relays news: it has no habits, tools, experiences or first impressions of its own to tell about.\n\nPost:\n${t.post}${t.context?.length ? `\n\nEarlier comments (oldest first):\n${t.context.map((c) => `- ${c}`).join('\n')}` : ''}\n\nComment being answered:\n${t.comment}\n\nReply:\n${draft}\n\nAnswer two questions about the reply.\n1. self: quote each part of the reply that tells something about the account owner beyond this one post: habits or routine (where they usually read news, how fast they post, what they always do), their sources in general, things they used, tried, checked or saw themselves, and what they knew, thought or felt when they first saw it ("저도 처음 알았어요", "처음엔 그건 줄 알았어요", "주로 X에서 봐요", "바로 옮겼어요"). Not a claim: what the post itself shows (that this post relays the source it names, that the source link is at the end of the post), plain reactions to the comment ("부럽긴 하네요", "그러게요", "저도 부러워요"), and saying they don't know.\n2. undercut: true when the reply casts doubt on our own post or its source (it may be wrong, it is too early to believe, it was rushed, it is exaggerated or clickbait) and the comment did not itself say the post is wrong or misleading.\n\nReply with JSON only: {"self": ["..."], "undercut": false} or {"self": [], "undercut": false}.`
+
+// Threads posts (2026-12-08 review: ours 22.5 vs real Korean posts 72.3 human-likeness, median 343 vs 104 characters).
+// A short body that opens with the most surprising number or quote, 2–3 facts, the rest (if any) in follow-up parts, in
+// the persona card's voice. `background`: one line the reader needs (e.g. that this follows an earlier story).
+export const POST_BODY_MAX = 150
+export const POST_PART_MAX = 480
+export function threadsPostPrompt(title, notes, samples, block, card, background) {
+  const who = card
+    ? `너는 스레드에서 이런 계정을 운영하고 있어: ${card.persona}\n\n글 말투:\n${card.post}`
+    : `너는 스레드에서 해외 AI 소식을 한국어로 옮겨 전하는 계정을 운영하고 있어. 줄은 짧게 끊고 사실부터 써.`
+  return `스레드에 올릴 글을 써. 남의 소식을 옮기는 글이야.
+
+소식 한 줄(따로 올라가지 않아): ${title}
+메모(원문에서 가져온 사실, 숫자, 인용):
+${notes}${background ? `\n배경(읽는 사람이 알아야 할 앞 얘기 한 줄): ${background}` : ''}
+
+${who}
+
+규칙:
+- 본문은 공백까지 ${POST_BODY_MAX}자 안. 첫 줄은 메모에서 가장 놀라운 숫자나 인용이야. 소식 한 줄을 그대로 다시 말하지 마.
+- 메모에서 사실 2~3개만 골라 본문에 써. 나머지는 버려도 돼.${background ? ' 배경은 본문이나 이어지는 글에 한 줄로 넣어.' : ''}
+- 꼭 더 말해야 할 게 있을 때만 이어지는 글(내 글에 바로 다는 답글)에 써. 많아야 2개, 각각 ${POST_PART_MAX}자 안. 목록이 필요하면 거기에 써.
+- 메모${background ? '와 배경' : ''}에 있는 사실, 숫자, 인용만 써. 없는 사실, 이름, 날짜, 배경, 전망은 보태지 마. 달러 금액은 원으로 대략 바꿔 써도 돼(1달러는 약 1,450원). 메모 숫자로 하는 간단한 계산(예: 7개 중 28% → 2개)도 돼.
+- 네가 직접 보거나 써 보거나 겪은 것처럼 쓰지 마. "봤는데", "써 보니", "~더라고요", "저도", "제가" 같은 말은 쓰지 마.
+- 링크, @멘션, 해시태그, 글쓴이 계정 아이디는 쓰지 마. 사람 이름은 써도 돼.
+- 제목 줄과 굵게는 쓰지 마. 끝에 정리나 교훈은 붙이지 마.${card ? `\n${card.never}` : ''}
+
+같은 말투로 쓴 실제 글들이야. 줄 바꿈, 길이, 말투만 맞추고 내용과 문장은 베끼지 마:
+${block(samples)}
+
+본문은 <body>와 </body> 사이에, 이어지는 글은 하나씩 <more>와 </more> 사이에 써. 그 밖에 쓴 건 버려져.`
 }
+
+export const threadsPostShorten = (notes, body) => `스레드 글 본문이 너무 길어(${[...body].length}자):\n${body}\n\n같은 말투로 ${POST_BODY_MAX}자 안으로 줄여. 첫 줄의 숫자나 인용은 남기고 사실은 2~3개만. 새 사실은 보태지 마.\n\n바탕이 된 메모:\n${notes}\n\n본문만 <body>와 </body> 사이에 써.`
 
 // a reply may only state facts from our post or its source. Pairings count: "A and B go to C/D" does not say A goes to C
 // (2026-12-08: a draft said "라벨은 GPT-4, 내용물은 4.1 mini" from "GPT-4 and GPT-3.5 ... go to GPT-4.1 mini/4o").
 // It also says whether the reply is 반말, because a 반말 reply to a sarcastic comment is dropped.
 export const REPLY_ADDED = (t, draft) => `Here is a Threads post that relays news, the source it relays, the comments under it, and a reply the account owner wrote to one comment.\n\nPost:\n${t.post}\n\nSource:\n${t.source_text || '(none)'}${t.context?.length ? `\n\nEarlier comments (oldest first):\n${t.context.map((c) => `- ${c}`).join('\n')}` : ''}\n\nComment being answered:\n${t.comment}\n\nReply:\n${draft}\n\nList each fact in the reply that the post and the source don't support: numbers, names, dates, prices, quotes, what someone did or said or found, cause and effect, and anything the reply says the writer did, used or saw. Pairings count as facts: when the post or source lists things together without saying which goes with which (for example "A and B go to C/D"), a reply that pairs them ("A is C") states an unsupported fact. A news fact that only a comment states is not supported. Rewording, shortening or translating what the post or source says is fine and must not be listed. So are reactions, jokes, questions, opinions, pointing to the source, and hedged guesses about the commenter's own situation that state no news fact.\n\nAlso say whether the reply is 반말: true when none of its sentences ends politely (요, 죠, 니다, 니까, 세요 and the like), including a reply that is only a fragment or a noun phrase.\n\nQuote each fact exactly as it appears in the reply. Reply with JSON only: {"added": ["..."], "banmal": true} or {"added": [], "banmal": false}.`
 
-// is the comment sarcastic? asked only when the caller didn't pass the comment's intent
-export const SARCASM = (t) => `A Korean Threads comment under a post that relays AI news:\n\n${t.comment}\n\nIs this comment sarcastic or mocking (비꼼, 반어, 조롱), toward the post, the account or the people in the news? Answer yes or no only.`
-
-// a relay post may only say what the source notes say: on top of ADDED (the writer's own situation), any news fact
-export const RELAY_ADDED = (title, notes, draft) => `Here are a headline and notes taken from a news source, and a Threads post written from them to relay that news.\n\nHeadline: ${title}\nNotes:\n${notes}\n\nPost:\n${draft}\n\nList each fact in the post that the headline and notes don't support: numbers, names, dates, prices, quotes, what someone did or said, and anything the post says the writer did, used or saw. Rewording, shortening and translating what the notes say is fine and must not be listed, and so are reactions that state no fact. Quote each one exactly as it appears in the post. Reply with JSON only: {"added": ["..."]}, or {"added": []} if there is none.`
+// a relay post may only say what the source notes say: on top of ADDED (the writer's own situation), any news fact.
+// Won conversions and simple arithmetic on the notes' numbers are fine (2026-12-08 review: "7개 중 2개", 약 12~16억 원).
+export const RELAY_ADDED = (title, notes, draft) => `Here are a headline and notes taken from a news source, and a Threads post written from them to relay that news.\n\nHeadline: ${title}\nNotes:\n${notes}\n\nPost:\n${draft}\n\nList each fact in the post that the headline and notes don't support: numbers, names, dates, prices, quotes, what someone did or said, and anything the post says the writer did, used or saw. Rewording, shortening and translating what the notes say is fine and must not be listed, and so are reactions that state no fact. So are a dollar amount converted to won at roughly 1,300 to 1,600 won per dollar, rounding, and simple arithmetic on the notes' own numbers (for example 28% of 7 companies = 2 companies). Quote each one exactly as it appears in the post. Reply with JSON only: {"added": ["..."]}, or {"added": []} if there is none.`

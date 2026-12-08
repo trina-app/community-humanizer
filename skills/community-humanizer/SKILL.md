@@ -40,9 +40,9 @@ Common Clien boards:
 
 Only `park` and `kin` were measured in testing.
 
-## Threads: a Korean AI-news relay account (not measured yet)
+## Threads: a Korean AI-news relay account (blind-tested, still far from human)
 
-For an account that relays AI news on Threads, in Korean. Nothing here has had a blind test.
+For an account that relays AI news on Threads, in Korean. A blind test on 2026-12-08 (Claude Opus and Sonnet as judges, the same real replies and posts as the first review) put both modes far below real Korean writing on "a person wrote this": replies 31–32 vs 77–84 for real replies, posts 17 vs 62 for real posts. The fixes below made drafts short, safe and on topic; they did not make them read as human to those judges.
 
 Reply to a comment under the account's own post:
 
@@ -51,20 +51,34 @@ node "<this skill's folder>/bin/voice.mjs" thread-reply --input comment.json
 ```
 
 ```json
-{ "post": "<our post text>", "source_text": "<the original the post relays>", "comment": "<the comment to answer>", "context": ["<earlier comments in the chain, oldest first>"], "point": "<optional: what to say>", "intent": "<optional: the comment's intent, e.g. sarcasm>" }
+{ "post": "<our post text>", "source_text": "<the original the post relays>", "comment": "<the comment to answer>", "context": ["<earlier comments in the chain, oldest first>"], "point": "<optional: what to say>", "intent": "<optional: question, praise, joke, disagree, sarcasm, insult, spam, takedown or other>" }
 ```
 
-- The voice comes from replies that Korean AI creators on Threads wrote to commenters under their own posts. If fewer than 5 are available, it uses Clien 모두의공원 comments instead and says so.
-- It answers in 해요체, or 반말 only to a clearly friendly 반말 comment. It says only what the post or `source_text` says. If the post doesn't say it, it points to the source at the end of the post. Drafts with a link, an @mention or over 480 characters are flagged.
-- Fact check: each draft is checked against the post and `source_text`. A draft that states a fact, number or pairing they don't support is dropped ("A and B go to C/D" doesn't say A goes to C). A 반말 draft is dropped when the comment is sarcastic (from `intent`, or asked of Haiku when `intent` is missing). If every draft is dropped, it writes once more; if that fails too, `drafts` is empty and `pick` is -1. Dropped drafts and the reasons are in `dropped`.
+- The reply type follows the comment's `intent` (question, praise, joke, disagree, sarcasm, insult, spam, takedown, other; Haiku guesses it when it's missing): a joke gets a joke back, praise gets thanks, a question gets a short answer, disagreement gets a short "you have a point". It never argues against its own post.
+- Short: about 40 characters, one sentence. A draft over 80 is shortened once and dropped if it is still over.
+- It answers in 해요체, or 반말 only to a clearly friendly 반말 comment. It says only what the post or `source_text` says. When neither answers a question, it says it doesn't know; it points to the source only when the comment asks for the link.
+- The writer must put the reply inside `<reply>…</reply>`; anything outside is thrown away, and a draft without the tags is dropped.
+- Rule checks drop a draft with the writer's notes (English reasoning, words like 반말/해요체), help-desk lines ("짚어주셔서 감사해요", "댓글 감사해요"), "go read the source" when nobody asked, or the account's own habits and first impressions. A link or an @mention is flagged.
+- Two checks by Sonnet on each draft: facts, numbers or pairings the post and source don't support ("A and B go to C/D" doesn't say A goes to C), 반말 to a sarcastic comment; and anything about the account owner beyond this post (habits, sources, tools, "저도 처음 알았어요") or doubting its own post when the comment didn't. Failing drafts are dropped. If fewer than 2 pass, the dropped types are written once more. Dropped drafts and the reasons are in `dropped`.
+- The first draft (`recommended: 0`) is the shortest one of the type that best fits the comment; the rest follow, shortest first. If none pass, `drafts` is empty and `pick` is -1.
+- Political guard: only elections, politicians, parties and government political decisions count, and only a clear yes refuses.
+- The voice comes from replies that Korean AI creators on Threads wrote to commenters under their own posts, without the ones where the author tells their own story, plus short Clien comments for the types those lack (jokes, one-liners). The Clien ones live only on your machine (`~/.cache/community-humanizer/threads-ko-ai-extra.json`, made from a labelled Clien pool you already have with `node scripts/threads-reply-extras.mjs <pool.json>`), never in this repo. When the Threads replies can't be read again (no ScrapeCreators key), it uses the last saved copy.
+- 2026-12-08 test, 15 comments × 2 runs with the card: median 19 characters (was 72), no leaked notes, no "go read the source", no invented account habits in the drafts kept, Indonesian meaning lines 0 of 82 wrong (Opus check). "A person wrote this": 31–32, unchanged from before the fix (31).
 
 Write a post from the source's facts:
 
 ```bash
-node "<this skill's folder>/bin/voice.mjs" post --to threads/ko-ai --title "<fact headline>" --notes "<facts, numbers and quotes from the source>"
+node "<this skill's folder>/bin/voice.mjs" post --to threads/ko-ai --title "<fact headline>" --notes "<facts, numbers and quotes from the source>" [--background "<one line the reader needs, e.g. that this follows an earlier story>"]
 ```
 
-`--notes` holds the source's facts, not a story about the user. The post must not sound like the writer used or saw anything. It is checked against the notes twice: once for claims about the writer, once for any news fact. Anything extra is listed under "메모에 없는 내용". Threads allows 500 characters a post. Over 480 is flagged, so shorten it or split it between paragraphs.
+`--notes` holds the source's facts, not a story about the user. A `배경: …` line in the notes works like `--background`.
+- The body is 150 characters or fewer. It opens with the most surprising number or quote from the notes (not the headline again) and uses 2–3 facts. Anything more goes to follow-up parts (`drafts[0].parts`, at most 2, 480 characters each), posted as replies under the post.
+- Dollar amounts may be converted to won, and simple arithmetic on the notes' numbers is fine ("7개 중 28%" → "2곳").
+- Blocked, written again (up to 3 tries), never handed out: a body over 150 or a part over 480 characters, an @mention or the source author's handle, a link or hashtag, and anything that sounds like the writer saw or used it ("봤는데", "~더라고요", "저도"), by rule and by a Sonnet check. If every try is blocked, `drafts` is empty and `blocked` says why.
+- Facts the notes don't support are checked by Sonnet; the post is written again once, and anything left is listed under "메모에 없는 내용".
+- The samples are the persona card's example posts plus short relay and explainer posts by Korean AI accounts, saved on your machine by `node scripts/threads-post-samples.mjs [--exclude <json>] <saved Threads files...>` (no new reads). Only without either does it fall back to the accounts' recent posts below.
+
+Persona cards (`personas/<name>.md`, default `relay-eum`; `--persona <name>` or `--persona none`): a persona paragraph, voice rules for posts and replies, and what it never does. Both `thread-reply` and the Threads post mode use it. `relay-eum` is the voice of a Korean account that relays foreign tech and AI news in short 음슴체 lines, facts first, with a number-first hook for practical posts. It borrows the voice only: never that account's content, never its experiences, never its name. Its 10–15 example posts are real posts, so they live on your machine (the card's `examples` path), made with `node scripts/persona-examples.mjs <card> [--exclude <json>] <account timeline .json...>`; the card works without them.
 
 Data and cost: Threads is read through ScrapeCreators. The key comes from `SCRAPECREATORS_API_KEY` or `~/.config/trina-ax/accounts/scrapecreators-api-key.txt`. Each call is 1 credit. Building the samples once a week costs about 22 credits: 6 accounts, then the busiest AI posts and the comments under them. A real reply costs one or two credits, and the 2026-12-08 build kept 5 of them. After that, runs use the cache and cost nothing. `--refresh` pays for a fresh read. The output says how many credits were spent and how many are left.
 

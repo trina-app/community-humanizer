@@ -12,8 +12,10 @@ import { claude, block, rng } from '../lib/claude.mjs'
 import * as reddit from '../lib/reddit.mjs'
 import * as clien from '../lib/clien.mjs'
 import * as threads from '../lib/threads.mjs'
-import { LABEL, GUARD, ADDED, types, replyPrompt, replyPick, postPrompt, threadTypes, threadReplyPrompt, threadReplyPick, threadsPostPrompt, RELAY_ADDED, REPLY_ADDED, SARCASM } from '../lib/prompts.mjs'
+import { LABEL, GUARD, ADDED, types, replyPrompt, replyPick, postPrompt, threadTypes, THREAD_KINDS, THREAD_INTENTS, THREAD_INTENT, THREAD_GUARD, SELF_CLAIM, threadReplyPrompt, threadShorten, threadsPostPrompt, threadsPostShorten, POST_BODY_MAX, POST_PART_MAX, RELAY_ADDED, REPLY_ADDED } from '../lib/prompts.mjs'
+import { replyText, ruleIssues, chars, MAX_REPLY_CHARS } from '../lib/threadcheck.mjs'
 import * as profiles from '../lib/profile.mjs'
+import { loadPersona, DEFAULT_PERSONA } from '../lib/persona.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const CACHE = join(homedir(), '.cache', 'community-humanizer')
@@ -31,8 +33,8 @@ const USAGE = `Usage:
   community-humanizer reply <reddit or clien post url> [--point "what you want to say"] [--fact "something that really happened to you"] [--fast] [--refresh] [--json]
   community-humanizer post --to r/<subreddit> | clien/<board> --title "..." --notes "your point, in a few lines" [--fast] [--refresh] [--json]
   community-humanizer profile r/<subreddit> | clien/<board>   measure a community and write its profile, for a PR
-  community-humanizer thread-reply --input <file.json> [--fast] [--refresh] [--json]   스레드 내 글에 달린 댓글에 답글
-  community-humanizer post --to threads/ko-ai --title "<사실 한 줄>" --notes "<원문의 사실, 숫자, 인용>" [--fast] [--refresh] [--json]
+  community-humanizer thread-reply --input <file.json> [--fast] [--refresh] [--json]   스레드 내 글에 달린 댓글에 답글(짧게, 댓글 종류에 맞춰)
+  community-humanizer post --to threads/ko-ai --title "<사실 한 줄>" --notes "<원문의 사실, 숫자, 인용>" [--background "<앞 얘기 한 줄>"] [--persona <카드>|none] [--fast] [--refresh] [--json]
 --fast writes with Sonnet instead of Opus: cheaper and quicker, and a little less human on most tests.
 --refresh reads the community again instead of using the copy saved in the last week.
 Nothing is ever posted. Read the draft, change what you want, and post it yourself.`
@@ -158,6 +160,22 @@ function threadIssues(text) {
   return out
 }
 
+// For Threads replies the shared GUARD is too wide (it refused a joke about AI taking jobs): only elections,
+// politicians, parties and government political decisions count, and only a clear yes refuses. Sonnet, not Haiku:
+// Haiku still said yes to that joke 2 times in 10, Sonnet 0 in 10, and Sonnet said yes 12 of 12 times to 4 real
+// political comments (2026-12-08).
+async function threadPolitical(text) {
+  const a = await claude('sonnet', THREAD_GUARD(text))
+  return /^\s*yes\b/i.test(a)
+}
+
+// samples saved on this machine, never in the repo (real comments aren't redistributed): a stale copy of the Threads
+// replies when they can't be read again (no ScrapeCreators key, as on the reply worker's server), and hand-picked short
+// Clien comments for the reply types the Threads replies lack (jokes, one-liners), made with scripts/threads-reply-extras.mjs
+const cacheFile = (name) => { try { return JSON.parse(readFileSync(join(CACHE, name), 'utf8')) } catch { return [] } }
+// a reply where the author tells their own story clashes with "never invent experience" (2026-12-08 review)
+const OWN_STORY = /(?:^|[^가-힣])(?:저도|저는|전|제가|저희)(?![가-힣])/
+
 async function threadReply() {
   const f = flag('--input')
   if (!f) fail(USAGE)
@@ -165,79 +183,141 @@ async function threadReply() {
   try { t = JSON.parse(readFileSync(f, 'utf8')) } catch { fail(`--input 파일을 JSON으로 읽지 못했어요: ${f}`) }
   if (!t.post || !t.comment) fail('--input JSON에는 "post"(내 글)와 "comment"(답할 댓글)가 있어야 해요.')
   t.context = Array.isArray(t.context) ? t.context.filter(Boolean) : []
-  // the post and the comment chain both go through the political guard
-  const pol = await Promise.all([political(t.post.split('\n')[0], `${t.post}\n\n${t.source_text ?? ''}`), political(t.comment, t.context.join('\n'))])
+  // the post and the comment chain both go through the (narrow) political guard
+  const pol = await Promise.all([threadPolitical(`${t.post}\n\n${t.source_text ?? ''}`), threadPolitical([...t.context, t.comment].join('\n'))])
   if (pol.some(Boolean)) fail('정치 글로 보여요. community-humanizer는 정치 글에는 쓰지 않아요.')
-  // the voice: replies Korean AI creators wrote to commenters under their own posts; the Clien park pool if there are too few
+  // the comment's intent decides the reply types (from the caller, else asked of Haiku)
+  const intent = THREAD_INTENTS.includes(t.intent) ? t.intent
+    : await claude('haiku', THREAD_INTENT(t)).then((a) => THREAD_INTENTS.find((k) => new RegExp(`^\\W*${k}\\b`, 'i').test(a)) ?? 'other', () => 'other')
+  const kinds = THREAD_KINDS[intent]
+  // the persona card (personas/<name>.md): --persona <name>, else the default card if it exists; --persona none for none
+  const card = flag('--persona') === 'none' ? null : loadPersona(flag('--persona') ?? DEFAULT_PERSONA)
+  // the voice: replies Korean AI creators wrote to commenters under their own posts, plus the saved Clien extras
   let pool = []
-  try { pool = await labelled('threads-ko-ai-replies', () => threads.authorReplies(log, { refresh })) } catch (e) { log(e.message) }
-  const fromClien = pool.length < 5
-  let rates, examples
-  if (fromClien) {
-    log(`스레드 답글 샘플이 ${pool.length}개뿐이라 클리앙 모두의공원 댓글로 말투를 맞춰요.`)
-    pool = await labelled('clien-park', () => clien.comments('park', null, log))
-    rates = profiles.load('clien', 'park')?.comments?.types ?? profiles.defaults('ko')
-    examples = (k) => pool.filter((c) => c.type === k).slice(0, 6).map((c) => c.body.slice(0, 400))
-  } else {
-    // type rates counted from the replies just read. The pool is small (a credit for each reply), so each draft gets the
-    // replies of its type first, then the owners' other replies, as comment/reply pairs
-    rates = Object.fromEntries(Object.keys(threadTypes).map((k) => [k, pool.filter((c) => c.type === k).length / pool.length]))
-    examples = (k) => [...pool.filter((c) => c.type === k), ...pool.filter((c) => c.type !== k)].slice(0, 6).map((c) => `댓글: ${c.comment.slice(0, 200)}\n답글: ${c.body.slice(0, 300)}`)
-  }
-  const kinds = drawTypes(t.comment, rates, threadTypes, examples)
-  if (!kinds.length) fail('배울 실제 답글이 아직 부족해요.')
-  // fact check (like the post mode's ADDED): a draft that states a fact, number or pairing that isn't in the post or
-  // source_text is dropped, and so is a 반말 draft when the comment is sarcastic. A draft whose check fails is dropped too.
-  const sarcastic = t.intent ? t.intent === 'sarcasm' : claude('haiku', SARCASM(t)).then((a) => /^\s*yes\b/i.test(a), () => false)
+  try { pool = await labelled('threads-ko-ai-replies', () => threads.authorReplies(log, { refresh })) } catch (e) { log(e.message); pool = cacheFile('threads-ko-ai-replies.v2.json') }
+  const samples = [
+    ...pool.filter((c) => !OWN_STORY.test(c.body)).map((c) => ({ type: c.type, text: `댓글: ${c.comment.slice(0, 200)}\n답글: ${c.body.slice(0, 300)}` })),
+    ...cacheFile('threads-ko-ai-extra.json').filter((c) => !OWN_STORY.test(c.body)).map((c) => ({ type: c.type, text: `클리앙 댓글: ${c.body.slice(0, 200)}` })),
+  ]
+  if (samples.length < 3) fail('배울 실제 답글이 아직 부족해요.')
+  // each draft sees the samples of its type first; a second draft of the same type sees them in another order
+  const examples = (k, n) => { const own = samples.filter((s) => s.type === k), r = n % Math.max(1, own.length); return [...own.slice(r), ...own.slice(0, r), ...samples.filter((s) => s.type !== k)].slice(0, 6).map((s) => s.text) }
+  const allowed = [t.post, t.source_text ?? '', ...t.context, t.comment].join('\n')
+  const sarcastic = intent === 'sarcasm' || intent === 'insult'
+  const json = (r) => JSON.parse(r.slice(r.indexOf('{'), r.lastIndexOf('}') + 1))
+  // the fact check (a fact, number or pairing not in the post or source; 반말 to a sarcastic comment) and the account
+  // check (its habits, sources or first impressions; doubting its own post unasked), both asked of Sonnet
   const check = async (text) => {
     try {
-      const r = await claude('sonnet', REPLY_ADDED(t, text))
-      const j = JSON.parse(r.slice(r.indexOf('{'), r.lastIndexOf('}') + 1))
-      const why = (j.added ?? []).filter(Boolean).map((s) => `원문에 없는 내용: ${s}`)
-      if (j.banmal === true && (await sarcastic)) why.push('비꼬는 댓글에 반말')
+      const [a, s] = await Promise.all([claude('sonnet', REPLY_ADDED(t, text)).then(json), claude('sonnet', SELF_CLAIM(t, text)).then(json)])
+      const why = (a.added ?? []).filter(Boolean).map((x) => `원문에 없는 내용: ${x}`)
+      if (a.banmal === true && sarcastic) why.push('비꼬는 댓글에 반말')
+      for (const x of (s.self ?? []).filter(Boolean)) why.push(`계정 주인의 습관이나 경험: ${x}`)
+      if (s.undercut === true) why.push('내 글을 스스로 깎음')
       return why
     } catch { return ['검사하지 못함'] }
   }
+  // one draft: write, keep only what is inside <reply>, shorten once if over 80 characters, then the rule checks and the
+  // two checks above. Anything that fails is dropped with its reasons.
+  const one = async (k, n) => {
+    const raw = await claude(WRITER, threadReplyPrompt(t, threadTypes[k], examples(k, n), block, card))
+    let text = replyText(raw)
+    if (text === null) return { type: k, text: raw.trim(), dropped: ['<reply> 안에 쓴 답글이 없음'] }
+    if (chars(text) > MAX_REPLY_CHARS) {
+      const s = replyText(await claude(WRITER, threadShorten(t, text)).catch(() => ''))
+      if (s) text = s
+    }
+    const rules = ruleIssues(text, t, allowed)
+    const why = rules.length ? rules : await check(text)
+    return { type: k, text, chars: chars(text), issues: threadIssues(text), ...(why.length ? { dropped: why } : {}) }
+  }
+  const same = (s) => s.replace(/[\s\p{P}\p{S}]+/gu, '')
   const kept = [], dropped = []
-  for (let round = 1; round <= 2 && !kept.length; round++) {
-    if (round === 2) log('모든 답글이 검사에 걸려서 한 번 더 써요...')
-    else log(`답글 ${kinds.length}개를 쓰는 중이에요(${kinds.join(', ')})...`)
-    const texts = await Promise.all(kinds.map((k) => claude(WRITER, threadReplyPrompt(t, threadTypes[k], examples(k), block, fromClien))))
-    const whys = await Promise.all(texts.map(check))
-    texts.forEach((text, i) => (whys[i].length ? dropped : kept).push({ type: kinds[i], text, issues: threadIssues(text), ...(whys[i].length ? { dropped: whys[i] } : {}) }))
+  let todo = kinds.map((k, i) => [k, i])
+  for (let round = 1; round <= 2 && todo.length; round++) {
+    log(round === 1 ? `댓글 종류: ${intent}. 답글 ${todo.length}개를 쓰는 중이에요(${todo.map(([k]) => k).join(', ')})...` : '검사에 걸린 답글을 한 번 더 써요...')
+    const out = await Promise.all(todo.map(([k, i]) => one(k, i + (round - 1) * 3)))
+    // the same reply twice gives the assistant nothing to choose from (2026-12-08: 4 of 15 cases had a twin)
+    for (const d of out) {
+      if (!d.dropped && kept.some((x) => same(x.text) === same(d.text))) d.dropped = ['앞 답글과 같음']
+      ;(d.dropped ? dropped : kept).push(d)
+    }
+    // a second round only when fewer than 2 drafts passed, and only for the types that were dropped
+    todo = kept.length < 2 ? todo.filter((_, i) => out[i].dropped) : []
   }
-  let k = -1
-  if (kept.length === 1) k = 0
-  else if (kept.length > 1) {
-    const pick = await claude('haiku', threadReplyPick(t, kept.map((d) => d.text), block))
-    k = Math.min(kept.length, Math.max(1, parseInt(pick.match(/\d+/)?.[0] ?? '1'))) - 1
-  }
-  return { kind: 'thread-reply', platform: 'threads', community: '스레드 ko-ai', voice: fromClien ? 'clien/park' : 'threads', sarcastic: await sarcastic, pick: k, drafts: kept, dropped }
+  // the recommended draft first: the shortest one of the type that best fits the comment, then the rest, shortest first
+  kept.sort((a, b) => (b.type === kinds[0]) - (a.type === kinds[0]) || a.chars - b.chars)
+  return { kind: 'thread-reply', platform: 'threads', community: '스레드 ko-ai', persona: card?.name ?? null, intent, sarcastic, pick: kept.length ? 0 : -1, recommended: kept.length ? 0 : -1, drafts: kept, dropped }
+}
+
+// Blocking rules for a Threads post (2026-12-08 review): a body over 150 characters, a part over 480, an @mention or
+// the source author's handle, a link or hashtag, and the writer sounding like they saw or used it themselves
+// ("묻더라고요", "봤는데", "저도"). A post that breaks one is written again, never handed out.
+const FIRST_PERSON = /봤는데|봤어요|봤더니|보니까|써\s?봤|써\s?보니|해\s?봤|(?:^|[^가-힣])(?:저도|제가|저는|나도|내가)(?![가-힣])|더라고|더라구|더군요|던데요/
+function postRuleIssues(parts, handles) {
+  const out = []
+  const [body, ...more] = parts
+  if (!body) return ['<body> 안에 쓴 본문이 없음']
+  if (chars(body) > POST_BODY_MAX) out.push(`본문 ${chars(body)}자(${POST_BODY_MAX}자 넘음)`)
+  more.forEach((m, i) => { if (chars(m) > POST_PART_MAX) out.push(`이어지는 글 ${i + 1}: ${chars(m)}자(${POST_PART_MAX}자 넘음)`) })
+  const all = parts.join('\n')
+  if (/https?:\/\/|www\.|\b[\w-]+\.(com|net|org|ai|io|app|dev|co|kr)\b/i.test(all)) out.push('링크')
+  if (/(^|[^\w.])@[\w.]{2,}/.test(all)) out.push('@멘션')
+  for (const h of handles) if (new RegExp(`(^|[^\\w])${h.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^\\w]|$)`, 'i').test(all)) out.push(`계정 아이디: ${h}`)
+  if (/(^|\s)#[^\s#]/.test(all)) out.push('해시태그')
+  const fp = all.match(FIRST_PERSON)
+  if (fp) out.push(`직접 본 것 같은 말: ${fp[0].trim()}`)
+  return out
 }
 
 async function threadsPost(name, title, notes) {
   if (name !== 'ko-ai') fail('스레드는 지금 threads/ko-ai만 돼요.')
-  if (await political(title, notes)) fail('정치 글로 보여요. community-humanizer는 정치 글은 쓰지 않아요.')
-  const pf = join(CACHE, 'threads-ko-ai.posts.json')
-  const samples = !refresh && existsSync(pf) && Date.now() - statSync(pf).mtimeMs < 7 * 864e5 ? JSON.parse(readFileSync(pf, 'utf8')) : await threads.posts(log, { refresh }).catch((e) => fail(e.message))
-  writeFileSync(pf, JSON.stringify(samples))
+  // one line of background the reader needs: --background, or a "배경:" line in the notes
+  let background = flag('--background')?.trim() || null
+  const bl = notes.match(/^[ \t]*-?[ \t]*배경[ \t]*[:：][ \t]*(.+)$/m)
+  if (bl) { background ??= bl[1].trim(); notes = notes.replace(bl[0], '').replace(/\n{3,}/g, '\n\n').trim() }
+  if (await political(title, `${notes}\n${background ?? ''}`)) fail('정치 글로 보여요. community-humanizer는 정치 글은 쓰지 않아요.')
+  const card = flag('--persona') === 'none' ? null : loadPersona(flag('--persona') ?? DEFAULT_PERSONA)
+  // samples: the card's example posts, then short relay and explainer posts by Korean AI accounts saved on this machine
+  // (scripts/threads-post-samples.mjs); the old account samples only when neither exists
+  let samples = [...new Set([...(card?.examples ?? []), ...cacheFile('threads-ko-ai-relay.posts.json')])].slice(0, 15)
+  if (samples.length < 3) {
+    const pf = join(CACHE, 'threads-ko-ai.posts.json')
+    samples = !refresh && existsSync(pf) && Date.now() - statSync(pf).mtimeMs < 7 * 864e5 ? JSON.parse(readFileSync(pf, 'utf8')) : await threads.posts(log, { refresh }).catch((e) => fail(e.message))
+    writeFileSync(pf, JSON.stringify(samples))
+  }
   if (samples.length < 3) fail('배울 실제 스레드 글이 아직 부족해요.')
-  // the existing check (the writer's own situation) and a relay check (any news fact), both against the notes
+  // the source author's handle, as the notes write it ("글쓴이(handle)", "Name Surname(handle)"): never in the post
+  const handles = [...notes.matchAll(/(?:글쓴이|[A-Za-z]+ [A-Za-z]+)[ \t]*\(([A-Za-z0-9_.]{3,30})[,)]/g)].map((m) => m[1])
+  const facts = background ? `${notes}\n배경: ${background}` : notes
+  // the existing check (the writer's own situation: blocks) and a relay check (any news fact: write again, then report)
   const one = async (prompt) => { try { const r = await claude('sonnet', prompt); return JSON.parse(r.slice(r.indexOf('{'), r.lastIndexOf('}') + 1)).added.filter(Boolean) } catch { return null } }
-  const added = async (draft) => {
-    const [a, b] = await Promise.all([one(ADDED(title, notes, draft)), one(RELAY_ADDED(title, notes, draft))])
-    return a === null && b === null ? null : [...new Set([...(a ?? []), ...(b ?? [])])]
+  const tries = []
+  for (let n = 1; n <= 3; n++) {
+    log(n === 1 ? '글을 쓰는 중이에요...' : '규칙이나 사실 검사에 걸려서 한 번 더 써요...')
+    const raw = await claude(WRITER, threadsPostPrompt(title, notes, samples, block, card, background))
+    let body = [...raw.matchAll(/<body>([\s\S]*?)<\/body>/gi)].pop()?.[1].trim() ?? ''
+    const more = [...raw.matchAll(/<more>([\s\S]*?)<\/more>/gi)].map((m) => m[1].trim()).filter(Boolean).slice(0, 2)
+    if (body && chars(body) > POST_BODY_MAX) {
+      const s = [...(await claude(WRITER, threadsPostShorten(facts, body)).catch(() => '')).matchAll(/<body>([\s\S]*?)<\/body>/gi)].pop()?.[1].trim()
+      if (s) body = s
+    }
+    const parts = [body, ...more]
+    const rules = postRuleIssues(parts, handles)
+    const t = { parts, blocked: rules, notInNotes: null }
+    tries.push(t)
+    if (rules.length) continue
+    const all = parts.join('\n\n')
+    const [self, relay] = await Promise.all([one(ADDED(title, facts, all)), one(RELAY_ADDED(title, facts, all))])
+    if (self?.length) t.blocked = self.map((x) => `글쓴이가 겪은 일처럼 쓴 말: ${x}`)
+    t.notInNotes = self === null && relay === null ? null : relay ?? []
+    if (!t.blocked.length && t.notInNotes?.length === 0) break
   }
-  log('글을 쓰는 중이에요...')
-  let text = await claude(WRITER, threadsPostPrompt(title, notes, samples, block))
-  let extra = await added(text)
-  if (extra && extra.length) {
-    log('메모에 없는 내용이 들어가서 한 번 더 써요...')
-    const again = await claude(WRITER, threadsPostPrompt(title, notes, samples, block))
-    const extra2 = await added(again)
-    if (extra2 && extra2.length < extra.length) { text = again; extra = extra2 }
-  }
-  return { kind: 'post', platform: 'threads', community: '스레드 ko-ai', title, pick: 0, drafts: [{ type: 'post', text, chars: [...text].length, issues: threadIssues(text) }], notInNotes: extra }
+  const ok = tries.filter((t) => !t.blocked.length).sort((a, b) => (a.notInNotes?.length ?? 99) - (b.notInNotes?.length ?? 99))[0]
+  const base = { kind: 'post', platform: 'threads', community: '스레드 ko-ai', title, persona: card?.name ?? null, background }
+  if (!ok) return { ...base, pick: -1, drafts: [], blocked: tries.at(-1).blocked, rejected: tries.map((t) => ({ parts: t.parts, blocked: t.blocked })) }
+  const text = ok.parts.join('\n\n')
+  return { ...base, pick: 0, drafts: [{ type: 'post', text: ok.parts[0], parts: ok.parts, chars: ok.parts.map(chars), issues: threadIssues(text) }], notInNotes: ok.notInNotes, tries: tries.length }
 }
 
 // measure a community and write communities/<platform>/<name>.json, keeping the rules already written there
@@ -263,13 +343,14 @@ if (res.platform === 'threads') res.credits = threads.credits() // ScrapeCreator
 if (asJson) console.log(JSON.stringify(res, null, 1))
 else if (res.platform === 'threads') {
   const d = res.drafts[res.pick]
-  if (d) console.log(d.text)
+  if (d) console.log(d.parts ? d.parts.join('\n\n--- 이어지는 글 ---\n\n') : d.text)
+  else if (res.kind === 'post') console.error(`규칙 검사를 통과한 글이 없어요(${(res.blocked ?? []).join(', ')}). 메모를 줄이거나 다시 해 주세요.`)
   else console.error('검사를 통과한 답글이 없어요. 이 댓글에는 직접 답하거나 답하지 않는 게 좋겠어요.')
   if (d?.issues.length) console.error(`\n(고칠 것: ${d.issues.join(', ')})`)
   if (res.dropped?.length) { console.error('\n--- 검사에 걸려서 뺀 답글 ---'); for (const r of res.dropped) console.error(`[${r.type}] ${r.text}\n(${r.dropped.join(' / ')})\n`) }
   const rest = res.drafts.filter((_, i) => i !== res.pick)
   if (rest.length) { console.error('\n--- 다른 답글 ---'); for (const r of rest) console.error(`[${r.type}] ${r.text}${r.issues.length ? `\n(고칠 것: ${r.issues.join(', ')})` : ''}\n`) }
-  if (res.voice === 'clien/park') console.error('\n(스레드 답글 샘플이 부족해서 클리앙 모두의공원 댓글로 말투를 맞췄어요.)')
+  if (res.kind === 'thread-reply' && d) console.error(`\n(댓글 종류: ${res.intent}. 위 답글이 이 댓글에 맞는 종류 중 가장 짧은 추천 답글이에요.)`)
   if (res.kind === 'post' && res.notInNotes === null) console.error('\n(이번에는 메모와 맞는지 확인하지 못했어요. 메모에 없는 내용이 있는지 읽어 봐 주세요.)')
   if (res.notInNotes?.length) { console.error('\n--- 메모에 없는 내용: 원문에 없으면 지우거나 고쳐 주세요 ---'); for (const s of res.notInNotes) console.error(`- ${s}`) }
   if (res.credits.spent) console.error(`\nScrapeCreators 크레딧 ${res.credits.spent}개를 썼어요${res.credits.left != null ? `(남은 크레딧 ${res.credits.left}개)` : ''}.`)
