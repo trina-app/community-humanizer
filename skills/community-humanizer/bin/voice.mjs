@@ -12,7 +12,7 @@ import { claude, block, rng } from '../lib/claude.mjs'
 import * as reddit from '../lib/reddit.mjs'
 import * as clien from '../lib/clien.mjs'
 import * as threads from '../lib/threads.mjs'
-import { LABEL, GUARD, ADDED, types, replyPrompt, replyPick, postPrompt, threadTypes, THREAD_KINDS, THREAD_INTENTS, THREAD_INTENT, THREAD_GUARD, SELF_CLAIM, threadReplyPrompt, threadShorten, threadsPostPrompt, threadsPostShorten, POST_BODY_MAX, POST_PART_MAX, RELAY_ADDED, REPLY_ADDED, recipeTypes, RECIPE_KINDS, threadRecipeReply, threadRecipePick, threadRecipePost, threadRecipeShorten, RECIPE_POST_MAX, RELAY_SELF, retryNote, threadSafeReply } from '../lib/prompts.mjs'
+import { LABEL, GUARD, ADDED, types, replyPrompt, replyPick, postPrompt, threadTypes, THREAD_KINDS, THREAD_INTENTS, THREAD_INTENT, THREAD_GUARD, SELF_CLAIM, threadReplyPrompt, threadShorten, threadsPostPrompt, threadsPostShorten, POST_BODY_MAX, POST_PART_MAX, RELAY_ADDED, REPLY_ADDED, recipeTypes, RECIPE_KINDS, threadRecipeReply, threadRecipePick, threadRecipePost, threadRecipeShorten, RECIPE_POST_MAX, RELAY_SELF, retryNote, threadSafeReply, COMMENT_KINDS, COMMENT_KIND, REACT_KINDS, reactTypes, threadReactReply, threadReactSafe } from '../lib/prompts.mjs'
 import { replyText, ruleIssues, chars, MAX_REPLY_CHARS } from '../lib/threadcheck.mjs'
 import * as profiles from '../lib/profile.mjs'
 import { loadPersona, examplesFor, DEFAULT_PERSONA } from '../lib/persona.mjs'
@@ -186,12 +186,17 @@ async function threadReply() {
   // the post and the comment chain both go through the (narrow) political guard
   const pol = await Promise.all([threadPolitical(`${t.post}\n\n${t.source_text ?? ''}`), threadPolitical([...t.context, t.comment].join('\n'))])
   if (pol.some(Boolean)) fail('정치 글로 보여요. community-humanizer는 정치 글에는 쓰지 않아요.')
-  // the comment's intent decides the reply types (from the caller, else asked of Haiku)
-  const intent = THREAD_INTENTS.includes(t.intent) ? t.intent
-    : await claude('haiku', THREAD_INTENT(t)).then((a) => THREAD_INTENTS.find((k) => new RegExp(`^\\W*${k}\\b`, 'i').test(a)) ?? 'other', () => 'other')
   // the persona card (personas/<name>.md): --persona <name>, else the default card (lib/persona.mjs); --persona none for none
   const card = flag('--persona') === 'none' ? null : loadPersona(flag('--persona') ?? DEFAULT_PERSONA)
   const recipe = card?.style === 'recipe'
+  // the rebuilt mode (2026-12-08): real Korean Threads author replies, labelled by comment kind and reply type
+  // (scripts/threads-reply-samples.mjs). The older paths below stay only for a machine that doesn't have those samples yet.
+  const real = cacheFile('threads-ko-replies.v3.json').filter((c) => c.type && c.intent && c.comment)
+  if (real.length >= 40) return threadReact(t, card, real)
+  log('새 답글 샘플(threads-ko-replies.v3.json)이 없어서 예전 방식으로 써요.')
+  // the comment's intent decides the reply types (from the caller, else asked of Haiku)
+  const intent = THREAD_INTENTS.includes(t.intent) ? t.intent
+    : await claude('haiku', THREAD_INTENT(t)).then((a) => THREAD_INTENTS.find((k) => new RegExp(`^\\W*${k}\\b`, 'i').test(a)) ?? 'other', () => 'other')
   let kinds, examples, defs
   if (recipe) {
     // the recipe: real replies account owners wrote under their own Korean Threads posts (scripts/threads-recipe-samples.mjs),
@@ -307,6 +312,113 @@ async function threadReply() {
     kept.sort((a, b) => (b.type === kinds[0]) - (a.type === kinds[0]) || a.chars - b.chars)
   }
   return { kind: 'thread-reply', platform: 'threads', community: '스레드 ko-ai', persona: card?.name ?? null, intent, sarcastic, pick: kept.length ? 0 : -1, recommended: kept.length ? 0 : -1, drafts: kept, dropped, ...(skip ? { skip } : {}) }
+}
+
+// --- the rebuilt reply mode (2026-12-08) ---
+// "저도 잘 모르겠어요" had become a tic (18 of 134 dalsu drafts): a reply that only says it doesn't know is dropped; a
+// short reaction or a skip does better. So is a question answered with a question ("3단계라는 건 어디서 보신 거예요?"),
+// and a reply that copies the comment back ("그러게요 결재 줄까지 있네요 ㅎㅎ" to "결재 줄까지 있네요 ㅎㅎ").
+const DONT_KNOW = /모르겠|잘\s?몰라|몰라요|모름(?![가-힣])|모르는\s?부분/
+const squash = (s) => String(s).replace(/[\s\p{P}\p{S}ㅋㅎㅠㅜ]+/gu, '')
+function echoes(text, comment) {
+  const a = squash(text), b = squash(comment)
+  for (let i = 0; i + 8 <= a.length; i++) if (b.includes(a.slice(i, i + 8))) return true
+  return false
+}
+const TYPE_KO = { answer: '짧은 답', 'one-liner': '한마디', agree: '맞장구', joke: '농담', thanks: '고맙다는 말', disagree: '바로잡는 말', 'question-back': '되묻기', anecdote: '자기 얘기', 'side-point': '딴 얘기', complaint: '불평' }
+
+// real: real author replies ({comment, body, type, intent, literal}). The comment's kind picks what real authors do with
+// that kind of comment: three reply types drawn at their measured rates (with replacement, so a common type comes up
+// more), each draft shown real replies to the same kind of comment, of its type first. The first draft that passes every
+// check is the recommended one, so the recommended type follows the real rates. The persona card's voice goes on top, and
+// every check of the older mode still runs.
+async function threadReact(t, card, real) {
+  const kind = COMMENT_KINDS.includes(t.intent) && t.intent !== 'other' ? t.intent
+    : await claude('haiku', COMMENT_KIND(t)).then((a) => COMMENT_KINDS.find((k) => new RegExp(`^\\W*${k}\\b`, 'i').test(a)) ?? 'other', () => 'other')
+  const sarcastic = kind === 'sarcasm' || kind === 'insult'
+  // samples: no replies where the author tells their own story (an account that only relays has none to tell)
+  const safe = real.filter((c) => !OWN_STORY.test(c.body) && c.type !== 'anecdote')
+  const same = real.filter((c) => c.intent === kind)
+  const base = same.length >= 8 ? same : real
+  const rates = Object.fromEntries((REACT_KINDS[kind] ?? REACT_KINDS.other)
+    .map((k) => [k, base.filter((c) => c.type === k).length / base.length])
+    .filter(([k, v]) => v > 0 && safe.filter((c) => c.type === k).length >= 2))
+  if (!Object.keys(rates).length) rates['one-liner'] = 1
+  const r = rng(`${t.post}\n${t.comment}`)
+  const draw = () => { let x = r() * Object.values(rates).reduce((a, b) => a + b, 0); for (const [k, v] of Object.entries(rates)) { x -= v; if (x <= 0) return k } return Object.keys(rates)[0] }
+  const kinds = [draw(), draw(), draw()]
+  // what the writer is told about real authors: the top types for this kind of comment. Not how often they answer a
+  // question literally (3 in 4 on 2026-12-08): they know their own answers, and an account that only relays does not.
+  const count = base.reduce((m, c) => ((m[c.type] = (m[c.type] ?? 0) + 1), m), {})
+  const stats = `${Object.entries(count).sort((a, b) => b[1] - a[1]).slice(0, 4).map(([k, n]) => `${TYPE_KO[k] ?? k} ${Math.round((100 * n) / base.length)}%`).join(', ')}야`
+  const examples = (k, n) => {
+    const rot = (xs) => { const s = xs.length ? (n * 5) % xs.length : 0; return [...xs.slice(s), ...xs.slice(0, s)] }
+    const xs = [...rot(safe.filter((c) => c.intent === kind && c.type === k)), ...rot(safe.filter((c) => c.intent === kind && c.type !== k)), ...rot(safe.filter((c) => c.intent !== kind && c.type === k))]
+    return [...new Set(xs)].slice(0, 8).map((c) => `댓글: ${c.comment.slice(0, 160)}\n답글: ${c.body.slice(0, 200)}`)
+  }
+  const persona = !card
+    ? '너는 스레드에서 해외 AI 소식을 한국어로 옮겨 전하는 계정을 운영하고 있고, 지금 네 글에 달린 댓글에 답글을 다는 중이야. 이 계정은 남의 소식을 옮기기만 해서 겪은 일이나 써 본 것이 없어. 말투는 댓글을 따라가: 반말 댓글에는 반말, 그 밖에는 해요체.'
+    : card.style === 'recipe' ? [card.replyPersona, card.reply].filter(Boolean).join('\n\n')
+    : `너는 스레드에서 이런 계정을 운영하고 있어: ${card.persona}\n지금 네 글에 달린 댓글에 답글을 다는 중이야.\n\n답글 말투:\n${card.reply}${card.never ? `\n${card.never}` : ''}`
+  const allowed = [t.post, t.source_text ?? '', ...t.context, t.comment].join('\n')
+  const json = (x) => JSON.parse(x.slice(x.indexOf('{'), x.lastIndexOf('}') + 1))
+  const check = async (text) => {
+    try {
+      const [a, s] = await Promise.all([claude('sonnet', REPLY_ADDED(t, text)).then(json), claude('sonnet', SELF_CLAIM(t, text)).then(json)])
+      const why = (a.added ?? []).filter(Boolean).map((x) => `원문에 없는 내용: ${x}`)
+      if (a.banmal === true && sarcastic) why.push('비꼬는 댓글에 반말')
+      for (const x of (s.self ?? []).filter(Boolean)) why.push(`계정 주인의 습관이나 경험: ${x}`)
+      if (s.undercut === true) why.push('내 글을 스스로 깎음')
+      return why
+    } catch { return ['검사하지 못함'] }
+  }
+  const finish = async (k, text) => {
+    if (chars(text) > MAX_REPLY_CHARS) {
+      const s = replyText(await claude(WRITER, threadShorten(t, text)).catch(() => ''))
+      if (s) text = s
+    }
+    const rules = ruleIssues(text, t, allowed)
+    if (DONT_KNOW.test(text)) rules.push('모른다는 말(대신 짧은 반응이나 건너뛰기)')
+    if (kind === 'question' && /\?/.test(text)) rules.push('질문에 되묻는 말')
+    if (echoes(text, t.comment)) rules.push('댓글 말을 되풀이함')
+    const why = rules.length ? rules : await check(text)
+    return { type: k, text, chars: chars(text), issues: threadIssues(text), ...(why.length ? { dropped: why } : {}) }
+  }
+  const one = async (k, n, feedback = '') => {
+    const raw = await claude(WRITER, threadReactReply(t, kind, reactTypes[k], stats, examples(k, n), block, persona, feedback))
+    const text = replyText(raw)
+    if (text === null) return { type: k, text: raw.trim(), dropped: ['<reply> 안에 쓴 답글이 없음'] }
+    return finish(k, text)
+  }
+  const twin = (s) => s.replace(/[\s\p{P}\p{S}]+/gu, '')
+  const kept = [], dropped = []
+  let todo = kinds.map((k, i) => [k, i])
+  for (let round = 1; round <= 2 && todo.length; round++) {
+    log(round === 1 ? `댓글 종류: ${kind}. 답글 ${todo.length}개를 쓰는 중이에요(${todo.map(([k]) => k).join(', ')})...` : '검사에 걸린 답글을 한 번 더 써요...')
+    const feedback = round === 1 ? '' : retryNote('답글', dropped.slice(-3).map((d) => ({ text: d.text, why: d.dropped })))
+    const out = await Promise.all(todo.map(([k, i]) => one(k, i + (round - 1) * 3, feedback)))
+    for (const d of out) {
+      if (!d.dropped && kept.some((x) => twin(x.text) === twin(d.text))) d.dropped = ['앞 답글과 같음']
+      ;(d.dropped ? dropped : kept).push(d)
+    }
+    todo = kept.length < 2 ? todo.filter((_, i) => out[i].dropped) : []
+  }
+  let skip = null
+  if (!kept.length) {
+    log('모두 검사에 걸려서 짧은 반응을 한 번 더 써요...')
+    const raw = await claude(WRITER, threadReactSafe(t, persona, dropped.slice(-6).map((d) => ({ text: d.text, why: d.dropped })))).catch(() => '')
+    const no = raw.match(/<skip>([\s\S]*?)<\/skip>/i)?.[1].trim()
+    const text = replyText(raw)
+    if (text && !no) {
+      const d = await finish('safe', text)
+      ;(d.dropped ? dropped : kept).push(d)
+    }
+    if (!kept.length) {
+      const reasons = [...new Set(dropped.flatMap((d) => d.dropped))]
+      skip = no ? { by: 'writer', reason: no } : { by: 'checks', reason: `쓴 답글 ${dropped.length}개가 모두 검사에 걸렸어요(${reasons.slice(0, 3).join(' / ')}). 이 댓글에는 답하지 않는 게 좋겠어요.` }
+    }
+  }
+  return { kind: 'thread-reply', platform: 'threads', community: '스레드 ko-ai', mode: 'real-replies', persona: card?.name ?? null, intent: kind, sarcastic, types: kinds, pick: kept.length ? 0 : -1, recommended: kept.length ? 0 : -1, drafts: kept, dropped, ...(skip ? { skip } : {}) }
 }
 
 // Blocking rules for a Threads post (2026-12-08 review): a body over 150 characters, a part over 480, an @mention or

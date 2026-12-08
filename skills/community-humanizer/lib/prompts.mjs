@@ -263,3 +263,87 @@ export const threadSafeReply = (t, persona, failed) => `${threadHead(t)}\n\n이 
 export const RELAY_SELF = (title, notes, draft) => `Here are a headline and notes taken from a news source, and a Threads post written from them by an account that only relays other people's news. The account has no experiences, job, workplace or credentials of its own to tell about.\n\nHeadline: ${title}\nNotes:\n${notes}\n\nPost:\n${draft}\n\nList each part of the post that presents the writer as having seen, used, tried, checked, bought, paid for, built or lived through something themselves, or as having a job, credentials, a workplace, colleagues, a past or plans of their own (for example "써 봤는데", "우리 회사에서", "내가 해 보니", "봤더니", "저도 매일 써요", "부장님한테 보여 줬더니"). Do not list: reactions, opinions and jokes about the news that make no such claim ("부러움? 매우.", "이상함? ㅇㅇ", "와 이건 좀 큼", "무섭네"); what the people in the news did or said; statements about people in general ("챗봇한테 상담원 연결 백 번 쳐 본 사람들", "직장인들 공감"); and anything in the headline or notes. Quote each part exactly as it appears in the post. Reply with JSON only: {"added": ["..."]}, or {"added": []} if there is none.`
 
 export const RELAY_ADDED = (title, notes, draft) => `Here are a headline and notes taken from a news source, and a Threads post written from them to relay that news.\n\nHeadline: ${title}\nNotes:\n${notes}\n\nPost:\n${draft}\n\nList each fact in the post that the headline and notes don't support: numbers, names, dates, prices, quotes, what someone did or said, and anything the post says the writer did, used or saw. Rewording, shortening and translating what the notes say is fine and must not be listed, and so are reactions that state no fact, and a line that points to where the source or its link is ("원글은 답글에", "출처는 답글에", "만든 사람 답글에": the source link is always posted as a reply). So are a dollar amount converted to won at roughly 1,300 to 1,600 won per dollar, rounding, and simple arithmetic on the notes' own numbers (for example 28% of 7 companies = 2 companies). Quote each one exactly as it appears in the post. Reply with JSON only: {"added": ["..."]}, or {"added": []} if there is none.`
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Threads replies, rebuilt on real replies (2026-12-08). Real Korean Threads authors answer comments under their own posts
+// with short reactions and often don't answer literally; ours asked back or agreed politely. The reply mode now learns from
+// a few hundred labelled real author replies (scripts/threads-reply-samples.mjs): the comment's kind decides the reply
+// type at the rates real authors show for that kind, and the samples shown are real replies to the same kind of comment.
+
+// the kinds of comment, finer than THREAD_INTENT's "other" (which held most comments: shared experience, agreement, plans)
+export const COMMENT_KINDS_DEF = `- question: asks the post's author something (how, where, which, is it true, can it do X)
+- praise: praise, thanks, cheering, "wow" at the post or its author
+- agree: agrees with the post, "맞아요", "공감", "인정" with little more
+- share: tells the commenter's own experience, opinion, situation or plan about the topic ("저도 이렇게 써요", "다음 달부터 클로드 써 봐야겠다")
+- joke: a playful 드립, wordplay or teasing that laughs along
+- disagree: pushes back on the post or corrects it, without hostility
+- sarcasm: hostile or mocking toward the post, the account or the people in it
+- insult: insults
+- spam: ads, self-promotion, unrelated links
+- takedown: asks to delete, or a copyright or credit complaint
+- other: anything else`
+export const COMMENT_KINDS = ['question', 'praise', 'agree', 'share', 'joke', 'disagree', 'sarcasm', 'insult', 'spam', 'takedown', 'other']
+
+// labels a real comment-reply pair: the comment's kind, and whether the reply gives what a question asked
+export const REPLY_PAIR_LABEL = `Each numbered item is a comment under a Korean Threads post and the reply the post's author wrote to it.
+For each item give:
+- intent: the kind of the comment (not the reply), one of:
+${COMMENT_KINDS_DEF}
+- literal: only for a question comment: "yes" when the reply gives what was asked (the answer, the name, the steps), "partly" when it gives some of it, "no" when it reacts, thanks, jokes, deflects, promises to share later or asks back instead. "na" for every other kind of comment.
+Reply with JSON only: {"1":{"intent":"question","literal":"no"},"2":{"intent":"praise","literal":"na"}}`
+
+// the kind of one comment, asked of Haiku when the caller's intent is missing or "other"
+export const COMMENT_KIND = (t) => `A Korean comment under a Threads post:\n\n${t.comment}\n\nWhich kind fits it best?\n${COMMENT_KINDS_DEF}\n\nAnswer with the word only.`
+
+// the reply types the rebuilt mode may draw, by comment kind. Measured rates decide the draw within them; a type is left
+// out when a relay or character account can't honestly write it (anecdote: the author's own story), or when it went
+// wrong in review (disagree with praise, question-back with a question: "3단계라는 건 어디서 보신 거예요?").
+export const REACT_KINDS = {
+  question: ['one-liner', 'answer', 'thanks', 'agree', 'joke'],
+  praise: ['thanks', 'one-liner', 'joke', 'agree'],
+  agree: ['agree', 'one-liner', 'joke', 'thanks'],
+  share: ['agree', 'one-liner', 'joke', 'thanks', 'answer'],
+  joke: ['joke', 'one-liner', 'agree'],
+  disagree: ['agree', 'one-liner', 'answer', 'disagree'],
+  sarcasm: ['one-liner', 'agree', 'joke'],
+  insult: ['one-liner', 'agree'],
+  spam: ['one-liner'],
+  takedown: ['one-liner'],
+  other: ['one-liner', 'agree', 'joke', 'thanks'],
+}
+export const reactTypes = {
+  'answer': '물은 것에 대한 짧은 답. 글이나 원문에 있는 것만',
+  'one-liner': '몇 글자짜리 짧은 반응이나 한마디',
+  'agree': '맞다고 받는 짧은 말("그쵸", "맞아요", "인정")',
+  'joke': '댓글을 받아서 한 번 비튼 짧은 농담',
+  'thanks': '짧게 고마워하는 말',
+  'disagree': '댓글 말을 가볍게 바로잡는 짧은 말',
+}
+const KIND_KO = { question: '질문', praise: '칭찬이나 응원', agree: '맞장구', share: '자기 경험이나 생각을 얘기한 댓글', joke: '드립', disagree: '반박', sarcasm: '비꼬는 말', insult: '욕', spam: '광고', takedown: '삭제 요청', other: '그 밖의 댓글' }
+
+// one draft of the rebuilt mode. stats: what real authors did with this kind of comment ("한마디 46%, 고맙다는 말 21% …").
+// Skips are left to the last, safe try.
+export function threadReactReply(t, kind, typeDef, stats, examples, block, persona, feedback = '') {
+  const point = t.point ? `\n\n글 쓰는 사람이 하고 싶은 말이야. 이 내용을 네 말투로 전해: ${t.point}` : ''
+  return `${threadHead(t)}
+
+이 댓글에 답글을 써.
+
+${persona}${point}
+
+스레드 글쓴이가 자기 글 댓글에 다는 답글은 대개 짧은 반응이야. 댓글을 받아서 한마디 하고 끝내. 질문은 글과 원문에 답이 있을 때만 짧게 답해.
+- 이 댓글은 ${KIND_KO[kind] ?? '댓글'}이야. 실제 한국 스레드 글쓴이들이 이런 댓글에 단 답글은 ${stats}.
+- 이번 답글은 ${typeDef}(으)로 써.
+- 되묻지 마. 댓글 말을 그대로 되풀이하지 마.
+- "모르겠어요", "잘 모르겠네요" 같은 말은 쓰지 마. 글과 원문에 답이 없으면 아는 척하지 말고 짧게 반응만 해.
+- 글과 원문에 없는 사실, 숫자, 네가 겪은 일, 써 본 것, 습관, 앞으로 할 일은 지어내지 마.
+- 링크, 주소, @멘션은 넣지 마. 길어도 40자 안쪽, 80자는 넘기지 마.${feedback}
+
+실제 한국 스레드 글쓴이가 자기 글 댓글에 단 답글이야. 앞쪽은 이런 종류 댓글에 단 이런 종류 답글이야. 길이, 말투, 시작과 끝만 맞추고 내용은 베끼지 마:
+${block(examples)}
+
+${replyTags}`
+}
+
+// the last try when every draft was dropped: a short reaction from the post alone, or a skip with a reason
+export const threadReactSafe = (t, persona, failed) => `${threadHead(t)}\n\n이 댓글에 단 답글이 모두 검사에 걸렸어:\n${failed.map((x) => `- "${x.text.replace(/\s+/g, ' ').slice(0, 200)}": ${x.why.join(' / ')}`).join('\n')}\n\n${persona ? `${persona}\n\n` : ''}검사를 통과할 답글을 하나만 써. 15자 안팎의 짧은 반응으로("그쵸 ㅎㅎ", "감사해요", "인정"). 글과 원문에 있는 말만 쓰고, 네가 겪은 일, 써 본 것, 습관, 앞으로 할 일, 글에 없는 숫자는 빼. "모르겠어요"는 쓰지 마. 비꼬는 댓글에는 해요체로.\n\n짧은 반응도 어색하거나 지어내지 않고는 답할 수 없는 댓글이면(계정 주인 개인에 대한 질문처럼) 답글 대신 <skip>한국어로 짧은 이유</skip>만 써.\n\n${replyTags}`
