@@ -70,3 +70,32 @@ export function postPrompt(lang, place, title, notes, samples, block) {
   if (lang === 'en') return `Write a post for ${place}.\n\nTitle: ${title}\nNotes:\n${notes}\n\nYou're a regular in ${place} typing a post of your own on your phone, fast, between other things, and you won't reread it. Start with whatever is on your mind first, not with a neat setup, and let the order be the order it comes to you; it's fine to circle back to something. Leave a thought half-finished if that's how it comes out, and don't make every point the same size. Use only what's in the notes; never add facts, numbers or backstory. No headings or bold unless the real posts below use them, no summary at the end.\n\nHere are real posts from ${place}. Match how people here write posts; don't copy their content:\n${block(samples)}\n\nReply with the post body only.`
   return `${place} 게시판에 올릴 글을 써.\n\n제목: ${title}\n메모:\n${notes}\n\n너는 ${place} 게시판 단골이고, 다른 일 하다가 폰으로 네 글을 빨리 치는 중이야. 다시 읽지 않고 올려. 깔끔한 도입 말고 지금 머릿속에 먼저 있는 얘기부터 시작하고, 생각나는 순서대로 써. 앞에서 한 얘기로 다시 돌아가도 돼. 말하다 만 것 같은 문장이 있어도 그대로 두고, 얘기마다 길이를 맞추지 마. 메모에 있는 것만 쓰고, 없는 사실, 숫자, 사연은 절대 보태지 마. 아래 실제 글들이 쓰지 않으면 제목, 굵게, 목록은 쓰지 마. 끝에 정리는 붙이지 마.\n\n${place} 게시판의 실제 글들이야. 여기 사람들이 글 쓰는 방식만 맞추고 내용은 베끼지 마:\n${block(samples)}\n\n본문만 답해.`
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Threads (2026-12-08): NOT measured yet. Written for a Korean AI-news relay account on Threads, which posts news from
+// other sources and answers comments under its own posts. No blind test has been run on anything below.
+
+// reply types for an account answering comments on its own post: the Korean ones above, plus thanks (common there)
+export const threadTypes = { ...DEF.ko, thanks: '고맙다는 말이나 칭찬에 짧게 고마워하는 답' }
+
+const personaThreadReply = `너는 스레드에서 해외 AI 소식을 한국어로 옮겨 전하는 계정을 직접 운영하고 있고, 지금 네 글에 달린 댓글에 답글을 다는 중이야. 폰으로 짧게, 평소 치는 대로 써. 인사, 요약, 마무리 정리는 하지 마. 링크와 @멘션은 넣지 마. 말투는 댓글을 따라가: 댓글이 반말이고 분명히 친근할 때만 반말로 쓰고, 그 밖에는 해요체로 써. 네 글과 원문에 있는 것만 말해. 둘 다에 없는 사실, 숫자, 이름, 날짜는 절대 지어내지 말고, 네가 직접 써 봤거나 겪은 일도 지어내지 마. 글에 없는 걸 물으면 원문에 있는 내용만 짧게 말하고, 원문에도 없으면 아는 척하지 말고 글 끝에 단 원문을 보라고 해. 비꼬는 댓글에는 발끈하거나 길게 해명하지 말고 짧게 받아. 어울리면 건조하게 조금 웃겨도 돼.`
+
+// in: { post, source_text, comment, context: [earlier comments, oldest first], point }
+const threadHead = (t) => `네 스레드 글:\n${t.post}${t.source_text ? `\n\n이 글의 바탕이 된 원문(글 끝에 링크로 달려 있어):\n${t.source_text}` : ''}${t.context?.length ? `\n\n앞서 달린 댓글들(오래된 것부터):\n${t.context.map((c) => `- ${c}`).join('\n')}` : ''}\n\n답할 댓글:\n${t.comment}`
+
+export function threadReplyPrompt(t, typeDef, examples, block, fromClien) {
+  const point = t.point ? `\n\n하고 싶은 말이야. 이 내용을 네 말투로 전해: ${t.point}` : ''
+  const ex = fromClien
+    ? `클리앙 모두의공원에 달린 실제 댓글 중 이런 종류인 것들이야. 길이, 말투, 시작과 끝만 맞추고 내용은 베끼지 마`
+    : `스레드에서 AI 얘기를 쓰는 다른 한국 계정 주인들이 자기 글에 달린 댓글에 실제로 단 답글이야(이런 종류인 것부터). 길이, 말투, 시작과 끝만 맞추고 내용은 베끼지 마`
+  return `${threadHead(t)}\n\n이 댓글에 답글을 써.\n\n${personaThreadReply}${point}\n\n${typeDef}(으)로 써.\n\n${ex}:\n${block(examples)}\n\n답글 내용만 답해.`
+}
+
+export const threadReplyPick = (t, drafts, block) => `${threadHead(t)}\n\n이 댓글에 단 답글 ${drafts.length}개가 있어. 이 계정 주인이 폰으로 직접 단 것 같은, AI가 쓰지 않은 것 같은 답글 하나를 골라. 번호만 답해.\n\n${block(drafts)}`
+
+export function threadsPostPrompt(title, notes, samples, block) {
+  return `스레드에 올릴 글을 써.\n\n제목: ${title}\n메모(원문에서 가져온 사실, 숫자, 인용):\n${notes}\n\n너는 스레드에서 해외 AI 소식을 한국어로 옮겨 전하는 계정을 운영하고 있어. 이 글은 남의 소식을 전하는 글이야. 네가 직접 써 보거나 보거나 겪은 것처럼 쓰지 마. 폰으로 빨리 치는 것처럼, 깔끔한 도입 말고 제목의 사실부터 첫 줄에 써(제목은 따로 올라가지 않아). 그다음은 생각나는 순서대로 쓰고, 얘기마다 길이를 맞추지 마. 메모에 있는 사실, 숫자, 인용만 쓰고, 없는 사실, 숫자, 이름, 날짜, 배경, 전망은 절대 보태지 마. 링크, @멘션, 해시태그는 쓰지 마. 아래 실제 글들이 쓰지 않으면 제목 줄, 굵게, 목록은 쓰지 마. 끝에 정리는 붙이지 마. 공백까지 480자 안으로 써.\n\n스레드에서 AI 얘기를 쓰는 한국 계정들의 실제 글이야. 줄 바꿈, 길이, 말투만 맞추고 내용은 베끼지 마:\n${block(samples)}\n\n본문만 답해.`
+}
+
+// a relay post may only say what the source notes say: on top of ADDED (the writer's own situation), any news fact
+export const RELAY_ADDED = (title, notes, draft) => `Here are a headline and notes taken from a news source, and a Threads post written from them to relay that news.\n\nHeadline: ${title}\nNotes:\n${notes}\n\nPost:\n${draft}\n\nList each fact in the post that the headline and notes don't support: numbers, names, dates, prices, quotes, what someone did or said, and anything the post says the writer did, used or saw. Rewording, shortening and translating what the notes say is fine and must not be listed, and so are reactions that state no fact. Quote each one exactly as it appears in the post. Reply with JSON only: {"added": ["..."]}, or {"added": []} if there is none.`

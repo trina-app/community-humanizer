@@ -102,6 +102,13 @@ node skills/community-humanizer/bin/voice.mjs reply <reddit 또는 클리앙 글
 node skills/community-humanizer/bin/voice.mjs post --to clien/kin --title "맥미니로 집 서버 돌리시는 분 계신가요?" --notes "사진 400GB, 안 쓰는 M2 맥미니 16GB, 가족 3명 Immich·Jellyfin, 리눅스가 나은지 궁금"
 ```
 
+스레드(AI 소식 전하는 한국어 계정) 모드도 있어요. 아직 측정하지 않았고, [ScrapeCreators](https://scrapecreators.com) API 키가 필요해요. 쓰는 법은 [SKILL.md](skills/community-humanizer/SKILL.md)에 있어요.
+
+```bash
+node skills/community-humanizer/bin/voice.mjs thread-reply --input comment.json
+node skills/community-humanizer/bin/voice.mjs post --to threads/ko-ai --title "<사실 한 줄>" --notes "<원문의 사실, 숫자, 인용>"
+```
+
 </details>
 
 ## 작동 방식

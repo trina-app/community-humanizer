@@ -2,6 +2,8 @@
 // Writes a reply or a post the way regulars in that community write. It never posts anything.
 //   community-humanizer reply <reddit or clien post url> [--point "what you want to say"] [--fact "something that really happened to you"] [--json]
 //   community-humanizer post --to r/<sub> | clien/<board> --title "..." --notes "your point, in a few lines" [--json]
+//   community-humanizer thread-reply --input <file.json> [--json]   (Threads, Korean AI-news relay account; not measured yet)
+//   community-humanizer post --to threads/ko-ai --title "<fact headline>" --notes "<facts, numbers and quotes from the source>"
 import { readFileSync, writeFileSync, existsSync, statSync, mkdirSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { homedir } from 'node:os'
@@ -9,7 +11,8 @@ import { fileURLToPath } from 'node:url'
 import { claude, block, rng } from '../lib/claude.mjs'
 import * as reddit from '../lib/reddit.mjs'
 import * as clien from '../lib/clien.mjs'
-import { LABEL, GUARD, ADDED, types, replyPrompt, replyPick, postPrompt } from '../lib/prompts.mjs'
+import * as threads from '../lib/threads.mjs'
+import { LABEL, GUARD, ADDED, types, replyPrompt, replyPick, postPrompt, threadTypes, threadReplyPrompt, threadReplyPick, threadsPostPrompt, RELAY_ADDED } from '../lib/prompts.mjs'
 import * as profiles from '../lib/profile.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -28,6 +31,8 @@ const USAGE = `Usage:
   community-humanizer reply <reddit or clien post url> [--point "what you want to say"] [--fact "something that really happened to you"] [--fast] [--refresh] [--json]
   community-humanizer post --to r/<subreddit> | clien/<board> --title "..." --notes "your point, in a few lines" [--fast] [--refresh] [--json]
   community-humanizer profile r/<subreddit> | clien/<board>   measure a community and write its profile, for a PR
+  community-humanizer thread-reply --input <file.json> [--fast] [--refresh] [--json]   스레드 내 글에 달린 댓글에 답글
+  community-humanizer post --to threads/ko-ai --title "<사실 한 줄>" --notes "<원문의 사실, 숫자, 인용>" [--fast] [--refresh] [--json]
 --fast writes with Sonnet instead of Opus: cheaper and quicker, and a little less human on most tests.
 --refresh reads the community again instead of using the copy saved in the last week.
 Nothing is ever posted. Read the draft, change what you want, and post it yourself.`
@@ -115,8 +120,10 @@ async function reply() {
 async function post() {
   const to = flag('--to'), title = flag('--title'), notes = flag('--notes')
   if (!to || !title || !notes) fail(USAGE)
+  const th = to.match(/^threads\/([a-z0-9_-]+)$/i)?.[1]
+  if (th) return threadsPost(th, title, notes)
   const sub = to.match(/^r\/([A-Za-z0-9_]+)$/)?.[1], board = to.match(/^clien\/([a-z_]+)$/i)?.[1]
-  if (!sub && !board) fail('--to takes r/<subreddit> or clien/<board>, for example r/selfhosted or clien/park.')
+  if (!sub && !board) fail('--to takes r/<subreddit>, clien/<board> or threads/ko-ai, for example r/selfhosted or clien/park.')
   if (await political(title, notes)) fail(sub ? 'This looks political. community-humanizer does not write political posts.' : '정치 글로 보여요. community-humanizer는 정치 글은 쓰지 않아요.')
   const lang = sub ? 'en' : 'ko'
   checkRules(sub ? profiles.load('reddit', sub) : profiles.load('clien', board), lang)
@@ -140,6 +147,77 @@ async function post() {
   return { kind: 'post', community: place, title, pick: 0, drafts: [{ type: 'post', text }], notInNotes: extra }
 }
 
+// --- Threads (not measured yet): a Korean AI-news relay account answering comments under its own posts, and its posts ---
+
+// what a Threads draft must not carry, checked by rule rather than trusted to the prompt
+function threadIssues(text) {
+  const out = []
+  if (/https?:\/\/|www\.|\b[\w-]+\.(com|net|org|ai|io|app|dev|co|kr)\b/i.test(text)) out.push('링크')
+  if (/(^|[^\w.])@[\w.]{2,}/.test(text)) out.push('@멘션')
+  if ([...text].length > 480) out.push(`${[...text].length}자(480자 넘음)`)
+  return out
+}
+
+async function threadReply() {
+  const f = flag('--input')
+  if (!f) fail(USAGE)
+  let t
+  try { t = JSON.parse(readFileSync(f, 'utf8')) } catch { fail(`--input 파일을 JSON으로 읽지 못했어요: ${f}`) }
+  if (!t.post || !t.comment) fail('--input JSON에는 "post"(내 글)와 "comment"(답할 댓글)가 있어야 해요.')
+  t.context = Array.isArray(t.context) ? t.context.filter(Boolean) : []
+  // the post and the comment chain both go through the political guard
+  const pol = await Promise.all([political(t.post.split('\n')[0], `${t.post}\n\n${t.source_text ?? ''}`), political(t.comment, t.context.join('\n'))])
+  if (pol.some(Boolean)) fail('정치 글로 보여요. community-humanizer는 정치 글에는 쓰지 않아요.')
+  // the voice: replies Korean AI creators wrote to commenters under their own posts; the Clien park pool if there are too few
+  let pool = []
+  try { pool = await labelled('threads-ko-ai-replies', () => threads.authorReplies(log, { refresh })) } catch (e) { log(e.message) }
+  const fromClien = pool.length < 5
+  let rates, examples
+  if (fromClien) {
+    log(`스레드 답글 샘플이 ${pool.length}개뿐이라 클리앙 모두의공원 댓글로 말투를 맞춰요.`)
+    pool = await labelled('clien-park', () => clien.comments('park', null, log))
+    rates = profiles.load('clien', 'park')?.comments?.types ?? profiles.defaults('ko')
+    examples = (k) => pool.filter((c) => c.type === k).slice(0, 6).map((c) => c.body.slice(0, 400))
+  } else {
+    // type rates counted from the replies just read. The pool is small (a credit for each reply), so each draft gets the
+    // replies of its type first, then the owners' other replies, as comment/reply pairs
+    rates = Object.fromEntries(Object.keys(threadTypes).map((k) => [k, pool.filter((c) => c.type === k).length / pool.length]))
+    examples = (k) => [...pool.filter((c) => c.type === k), ...pool.filter((c) => c.type !== k)].slice(0, 6).map((c) => `댓글: ${c.comment.slice(0, 200)}\n답글: ${c.body.slice(0, 300)}`)
+  }
+  const kinds = drawTypes(t.comment, rates, threadTypes, examples)
+  if (!kinds.length) fail('배울 실제 답글이 아직 부족해요.')
+  log(`답글 ${kinds.length}개를 쓰는 중이에요(${kinds.join(', ')})...`)
+  const drafts = await Promise.all(kinds.map((k) => claude(WRITER, threadReplyPrompt(t, threadTypes[k], examples(k), block, fromClien))))
+  const pick = await claude('haiku', threadReplyPick(t, drafts, block))
+  const k = Math.min(drafts.length, Math.max(1, parseInt(pick.match(/\d+/)?.[0] ?? '1'))) - 1
+  return { kind: 'thread-reply', platform: 'threads', community: '스레드 ko-ai', voice: fromClien ? 'clien/park' : 'threads', pick: k, drafts: drafts.map((text, i) => ({ type: kinds[i], text, issues: threadIssues(text) })) }
+}
+
+async function threadsPost(name, title, notes) {
+  if (name !== 'ko-ai') fail('스레드는 지금 threads/ko-ai만 돼요.')
+  if (await political(title, notes)) fail('정치 글로 보여요. community-humanizer는 정치 글은 쓰지 않아요.')
+  const pf = join(CACHE, 'threads-ko-ai.posts.json')
+  const samples = !refresh && existsSync(pf) && Date.now() - statSync(pf).mtimeMs < 7 * 864e5 ? JSON.parse(readFileSync(pf, 'utf8')) : await threads.posts(log, { refresh }).catch((e) => fail(e.message))
+  writeFileSync(pf, JSON.stringify(samples))
+  if (samples.length < 3) fail('배울 실제 스레드 글이 아직 부족해요.')
+  // the existing check (the writer's own situation) and a relay check (any news fact), both against the notes
+  const one = async (prompt) => { try { const r = await claude('sonnet', prompt); return JSON.parse(r.slice(r.indexOf('{'), r.lastIndexOf('}') + 1)).added.filter(Boolean) } catch { return null } }
+  const added = async (draft) => {
+    const [a, b] = await Promise.all([one(ADDED(title, notes, draft)), one(RELAY_ADDED(title, notes, draft))])
+    return a === null && b === null ? null : [...new Set([...(a ?? []), ...(b ?? [])])]
+  }
+  log('글을 쓰는 중이에요...')
+  let text = await claude(WRITER, threadsPostPrompt(title, notes, samples, block))
+  let extra = await added(text)
+  if (extra && extra.length) {
+    log('메모에 없는 내용이 들어가서 한 번 더 써요...')
+    const again = await claude(WRITER, threadsPostPrompt(title, notes, samples, block))
+    const extra2 = await added(again)
+    if (extra2 && extra2.length < extra.length) { text = again; extra = extra2 }
+  }
+  return { kind: 'post', platform: 'threads', community: '스레드 ko-ai', title, pick: 0, drafts: [{ type: 'post', text, chars: [...text].length, issues: threadIssues(text) }], notInNotes: extra }
+}
+
 // measure a community and write communities/<platform>/<name>.json, keeping the rules already written there
 async function profile() {
   const to = args[1]
@@ -157,10 +235,22 @@ async function profile() {
 }
 
 if (cmd === 'profile') { await profile(); process.exit(0) }
-if (cmd !== 'reply' && cmd !== 'post') fail(USAGE)
-const res = cmd === 'reply' ? await reply() : await post()
+if (cmd !== 'reply' && cmd !== 'post' && cmd !== 'thread-reply') fail(USAGE)
+const res = cmd === 'reply' ? await reply() : cmd === 'thread-reply' ? await threadReply() : await post()
+if (res.platform === 'threads') res.credits = threads.credits() // ScrapeCreators credits this run spent, and what is left
 if (asJson) console.log(JSON.stringify(res, null, 1))
-else {
+else if (res.platform === 'threads') {
+  const d = res.drafts[res.pick]
+  console.log(d.text)
+  if (d.issues.length) console.error(`\n(고칠 것: ${d.issues.join(', ')})`)
+  const rest = res.drafts.filter((_, i) => i !== res.pick)
+  if (rest.length) { console.error('\n--- 다른 답글 ---'); for (const r of rest) console.error(`[${r.type}] ${r.text}${r.issues.length ? `\n(고칠 것: ${r.issues.join(', ')})` : ''}\n`) }
+  if (res.voice === 'clien/park') console.error('\n(스레드 답글 샘플이 부족해서 클리앙 모두의공원 댓글로 말투를 맞췄어요.)')
+  if (res.kind === 'post' && res.notInNotes === null) console.error('\n(이번에는 메모와 맞는지 확인하지 못했어요. 메모에 없는 내용이 있는지 읽어 봐 주세요.)')
+  if (res.notInNotes?.length) { console.error('\n--- 메모에 없는 내용: 원문에 없으면 지우거나 고쳐 주세요 ---'); for (const s of res.notInNotes) console.error(`- ${s}`) }
+  if (res.credits.spent) console.error(`\nScrapeCreators 크레딧 ${res.credits.spent}개를 썼어요${res.credits.left != null ? `(남은 크레딧 ${res.credits.left}개)` : ''}.`)
+  console.error('아무것도 올리지 않았어요. 읽어 보고 고칠 건 고친 다음 직접 올려 주세요.')
+} else {
   console.log(res.drafts[res.pick].text)
   const rest = res.drafts.filter((_, i) => i !== res.pick)
   if (rest.length) { console.error('\n--- other drafts ---'); for (const d of rest) console.error(`[${d.type}] ${d.text}\n`) }
