@@ -12,7 +12,7 @@ import { claude, block, rng } from '../lib/claude.mjs'
 import * as reddit from '../lib/reddit.mjs'
 import * as clien from '../lib/clien.mjs'
 import * as threads from '../lib/threads.mjs'
-import { LABEL, GUARD, ADDED, types, replyPrompt, replyPick, postPrompt, threadTypes, THREAD_KINDS, THREAD_INTENTS, THREAD_INTENT, THREAD_GUARD, SELF_CLAIM, threadReplyPrompt, threadShorten, threadsPostPrompt, threadsPostShorten, POST_BODY_MAX, POST_PART_MAX, RELAY_ADDED, REPLY_ADDED, recipeTypes, RECIPE_KINDS, threadRecipeReply, threadRecipePick, threadRecipePost, threadRecipeShorten, RECIPE_POST_MAX, RELAY_SELF, retryNote, threadSafeReply, COMMENT_KINDS, COMMENT_KIND, REACT_KINDS, reactTypes, threadReactReply, threadReactSafe, CLOSINGS, postGuard } from '../lib/prompts.mjs'
+import { LABEL, GUARD, ADDED, types, replyPrompt, replyPick, postPrompt, threadTypes, THREAD_KINDS, THREAD_INTENTS, THREAD_INTENT, THREAD_GUARD, SELF_CLAIM, threadReplyPrompt, threadShorten, threadsPostPrompt, threadsPostShorten, POST_BODY_MAX, POST_PART_MAX, RELAY_ADDED, REPLY_ADDED, recipeTypes, RECIPE_KINDS, threadRecipeReply, threadRecipePick, threadRecipePost, threadRecipeShorten, RECIPE_POST_MAX, RELAY_SELF, retryNote, threadSafeReply, COMMENT_KINDS, COMMENT_KIND, REACT_KINDS, reactTypes, threadReactReply, threadReactSafe, CLOSINGS, CREDIT_LINES, postGuard } from '../lib/prompts.mjs'
 import { replyText, ruleIssues, chars, MAX_REPLY_CHARS } from '../lib/threadcheck.mjs'
 import * as profiles from '../lib/profile.mjs'
 import { loadPersona, examplesFor, DEFAULT_PERSONA } from '../lib/persona.mjs'
@@ -452,7 +452,7 @@ const flat = (s) => String(s).replace(/[\s\p{P}\p{S}]+/gu, '')
 const lastLine = (body) => body.trim().split('\n').filter((l) => l.trim()).at(-1) ?? ''
 const GENERIC_DEVICES = [
   { name: 'A가 아니라 B 결론', test: (body) => /아니라|아니고\s/.test(lastLine(body)) },
-  { name: '평소의 N배', test: (body) => /평소(?:의|보다)?\s?[\d.,]+\s?배|평소\s?대비/.test(body) },
+  { name: '평소의 N배', test: (body) => /평소(?:의|보다)?\s?[\d.,]+\s?배|평소\s?대비|중앙값/.test(body) },
   { name: '본인 피셜', test: (body) => /본인\s?피셜/.test(body) },
 ]
 const EUM = /(?:임|함|음|됨|김|짐|봄|옴|줌|씀|냄|남|있음|없음)[\s.!?~…ㅋㅎㅠ]*$/
@@ -560,7 +560,10 @@ async function threadsPost(name, title, notes) {
   const r = rng(`${title}\n${notes}`)
   const devices = [...GENERIC_DEVICES, ...(card?.devices ?? []).map((d) => ({ name: d, test: (body) => flat(body).includes(flat(d)) }))]
   const allowed = devices.length && r() < 1 / 3 ? devices[Math.floor(r() * devices.length)] : null
-  const closing = CLOSINGS[Math.floor(r() * CLOSINGS.length)]
+  // separate streams: the shared one drew the same closing for 13 of 22 posts
+  const closing = CLOSINGS[Math.floor(rng(`closing\n${title}\n${notes}`)() * CLOSINGS.length)]
+  const rc = rng(`credit\n${title}\n${notes}`)
+  const credit = rc() < 0.5 ? CREDIT_LINES[Math.floor(rc() * CREDIT_LINES.length)] : null
   const angle = notes.match(ANGLE)?.[1]?.trim() ?? null
   const guard = postGuard({ allowed: allowed?.name ?? null, banned: devices.filter((d) => d !== allowed).map((d) => d.name), closing, angle })
   const checkPost = async (t) => {
@@ -609,11 +612,13 @@ async function threadsPost(name, title, notes) {
       }
     }
   }
-  const base = { kind: 'post', platform: 'threads', community: `스레드 ${name}`, niche: card?.niche ?? 'AI', title, persona: card?.name ?? null, background, template: { device: allowed?.name ?? null, closing } }
+  const base = { kind: 'post', platform: 'threads', community: `스레드 ${name}`, niche: card?.niche ?? 'AI', title, persona: card?.name ?? null, background, template: { device: allowed?.name ?? null, closing, credit } }
   if (!ok) {
     const reasons = [...new Set(tries.flatMap((t) => t.blocked))]
     return { ...base, pick: -1, drafts: [], blocked: tries.at(-1).blocked, rejected: tries.map((t) => ({ parts: t.parts, blocked: t.blocked })), skip: { by: 'checks', reason: `쓴 글 ${tries.length}개가 모두 규칙 검사에 걸렸어요(${reasons.slice(0, 3).join(' / ')}). 메모를 줄이거나 이 소식은 넘겨 주세요.` } }
   }
+  // the credit line goes on after every check, so it never counts against the length caps
+  if (credit && chars(`${ok.parts.at(-1)}\n${credit}`) <= POST_PART_MAX) ok.parts[ok.parts.length - 1] = `${ok.parts.at(-1)}\n${credit}`
   const text = ok.parts.join('\n\n')
   return { ...base, pick: 0, drafts: [{ type: 'post', text: ok.parts[0], parts: ok.parts, chars: ok.parts.map(chars), issues: threadIssues(text), ...(repaired ? { repaired: true } : {}) }], notInNotes: ok.notInNotes, tries: tries.length, attempts: tries.map((t) => ({ parts: t.parts, blocked: t.blocked, notInNotes: t.notInNotes })) }
 }

@@ -354,16 +354,23 @@ export const threadReactSafe = (t, persona, failed) => `${threadHead(t)}\n\n이 
 // The post's template guard (2026-12-08, the 카피 test: posts 33 / 41 vs real 67 / 50; the judges named the card formula as
 // the tell: an "A가 아니라 B" conclusion in every post, ~임 memo lines, "평소의 N배", "본인 피셜" and "원글은 답글에"
 // everywhere). Built per post in bin/voice.mjs: which signature device this post may use (most posts: none), how it ends,
-// no credit line, and the notes' planned angle as direction only.
+// no credit line written by the model (bin/voice.mjs adds one to about half the posts afterwards; the 2026-12-08 retest:
+// Sonnet read "원글은 답글에" as a human sign, and dropping it from every post cost 20 points), and the notes' planned
+// angle as direction only. Seven closings: with four, one ("눈에 띈 작은 것") was drawn for 13 of 22 posts and became a tic.
 export const CLOSINGS = [
   '한 줄 드립으로 끝내.',
   '마지막 사실에서 그냥 멈춰. 덧붙이는 한마디 없이.',
-  '눈에 띈 작은 것 하나를 짚는 한 줄로 끝내. 결론이나 교훈은 말고.',
+  '숫자나 사실 하나를 다시 짚으면서 짧게 끝내. 교훈이나 감상문은 말고.',
   '결론 없이 끝내. 정리하거나 평가하는 줄을 쓰지 마.',
+  '짧은 반응 한마디로 끝내(와, 미쳤네, 헐 같은 것. 매번 같은 말은 말고).',
+  '읽는 사람이 피식할 비교 하나로 끝내.',
+  '의견 한 줄로 끝내. 겪은 일처럼 쓰지 말고 생각으로만.',
 ]
+// added after the checks to about half the posts; the plain form most often
+export const CREDIT_LINES = ['원글은 답글에', '원글은 답글에', '원글 링크는 답글에', '출처는 답글에']
 export function postGuard({ allowed, banned, closing, angle }) {
   return `\n\n이번 글에서 지킬 것(카드 규칙보다 먼저야):
-- ${allowed ? `입버릇은 「${allowed}」 하나만 써도 돼(안 써도 돼). 다른 입버릇은 쓰지 마: ${banned.map((x) => `「${x}」`).join(', ')}.` : `입버릇은 이번 글에 쓰지 마: ${banned.map((x) => `「${x}」`).join(', ')}.`}
+- ${allowed ? `이번 글에는 입버릇 「${allowed}」를 어울리는 자리에 한 번 넣어. 다른 입버릇은 쓰지 마: ${banned.map((x) => `「${x}」`).join(', ')}.` : `입버릇은 이번 글에 쓰지 마: ${banned.map((x) => `「${x}」`).join(', ')}.`}
 - 끝맺음: ${closing}
 - 「원글은 답글에」, 「출처는 답글에」 같은 출처 줄은 쓰지 마. 출처는 첫 답글에 따로 달려.
 - 줄 끝을 섞어. ~임, ~함으로 끝나는 줄은 두 줄까지.
