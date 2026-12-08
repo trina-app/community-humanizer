@@ -16,6 +16,8 @@ const DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'personas')
 //   style: recipe  "## 답글 페르소나" and "## 글 페르소나" paragraphs, used on the recipe path (real Threads samples, types
 //                  at measured rates, a pick); optional "## 답글 말투" / "## 글 말투" rules go right after them. Its example
 //                  posts ("## 예시 글" in the card, then the `examples` file) go first among the post samples
+//   Either kind may add "## 댓글 페르소나" (and "## 댓글 말투") for thread-comment: the account leaving a first comment under
+//   someone else's post, a stranger's seat rather than the author's
 //   style: card    (default) "## 페르소나" + "## 글 말투" / "## 답글 말투" / "## 하지 않음" voice rules (relay-eum)
 // A card for a reference account (its voice only, never its name, job or experiences) can be either; write it as a
 // recipe card to keep the measured path.
@@ -62,7 +64,7 @@ export function loadPersona(name = DEFAULT_PERSONA) {
   const postMax = Number(meta.post_max) > 0 ? Number(meta.post_max) : null
   const devices = (meta.devices ?? '').split(/\s+\|\s+/).map((x) => x.trim()).filter(Boolean)
   // style "recipe": a persona paragraph for replies and one for posts (the recipe prompts in prompts.mjs), plus any rules
-  return { name, style: meta.style ?? 'card', character: meta.character ?? null, postMax, niche: meta.niche || 'AI', stamp: meta.stamp || null, postSamples: meta.post_samples || null, replySamples: meta.reply_samples || null, devices, persona: section('페르소나'), post: section('글 말투'), reply: section('답글 말투'), never: section('하지 않음'), replyPersona: section('답글 페르소나'), postPersona: section('글 페르소나'), examples }
+  return { name, style: meta.style ?? 'card', character: meta.character ?? null, postMax, niche: meta.niche || 'AI', stamp: meta.stamp || null, postSamples: meta.post_samples || null, replySamples: meta.reply_samples || null, devices, persona: section('페르소나'), post: section('글 말투'), reply: section('답글 말투'), never: section('하지 않음'), replyPersona: section('답글 페르소나'), postPersona: section('글 페르소나'), commentPersona: section('댓글 페르소나'), comment: section('댓글 말투'), examples }
 }
 
 // the example posts a post on this story may see: none from the same source (its key in the title or notes)

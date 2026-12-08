@@ -1,6 +1,6 @@
 ---
 name: community-humanizer
-description: Writes a reply or a post for an online community the way regulars there write, from real comments and posts of that same community. Reddit (any subreddit) and Clien (클리앙) for now, plus a Threads mode for a Korean AI-news relay account (its posts, and its replies to comments under its own posts; not measured yet). Use when someone asks to draft a Reddit comment or reply, a Reddit post, a 클리앙 댓글 or 글, a 스레드 글 or 스레드 답글 for the AI-news account, "write a reply to this thread", "레딧 답글 써줘", "이 글에 댓글 달아줘", "r/selfhosted에 올릴 글 써줘", "스레드 댓글에 답글 써줘". It never posts anything and never invents experience.
+description: Writes a reply or a post for an online community the way regulars there write, from real comments and posts of that same community. Reddit (any subreddit) and Clien (클리앙) for now, plus a Threads mode for Korean persona accounts (their posts, their replies to comments under their own posts, and first comments under other people's posts; not measured yet). Use when someone asks to draft a Reddit comment or reply, a Reddit post, a 클리앙 댓글 or 글, a 스레드 글 or 스레드 답글 for the AI-news account, "write a reply to this thread", "레딧 답글 써줘", "이 글에 댓글 달아줘", "r/selfhosted에 올릴 글 써줘", "스레드 댓글에 답글 써줘". It never posts anything and never invents experience.
 ---
 
 # community-humanizer
@@ -68,6 +68,21 @@ node "<this skill's folder>/bin/voice.mjs" thread-reply --input comment.json
 - Political guard: only elections, politicians, parties and government political decisions count, and only a clear yes refuses.
 - The voice comes from replies that Korean AI creators on Threads wrote to commenters under their own posts, without the ones where the author tells their own story, plus short Clien comments for the types those lack (jokes, one-liners). The Clien ones live only on your machine (`~/.cache/community-humanizer/threads-ko-ai-extra.json`, made from a labelled Clien pool you already have with `node scripts/threads-reply-extras.mjs <pool.json>`), never in this repo. When the Threads replies can't be read again (no ScrapeCreators key), it uses the last saved copy.
 - 2026-12-08 test, 15 comments × 2 runs with the card: median 19 characters (was 72), no leaked notes, no "go read the source", no invented account habits in the drafts kept, Indonesian meaning lines 0 of 82 wrong (Opus check). "A person wrote this": 31–32, unchanged from before the fix (31).
+
+Comment on someone else's post (growth stage: the account leaves first comments while a manager likes and follows by hand; not measured yet):
+
+```bash
+node "<this skill's folder>/bin/voice.mjs" thread-comment --input post.json --persona <card> --json
+```
+
+```json
+{ "post": "<the other person's post text>", "author": "<optional handle, shown only to the writer>", "point": "<optional: what to say>" }
+```
+
+- A stranger's seat, not the author's: the card's `## 댓글 페르소나` (dalsu, yeongsu, kapi and boksun have one) and real comments people left under Korean Threads posts (`threads-ko-replies.v3.json`, without the ones that tell the commenter's own story) set the voice. Two drafts of types drawn from react, question, agree and joke; Haiku picks the one that reads most human.
+- It must react to something specific in the post. A comment that is only a stock compliment ("좋은 글 감사합니다", "유익하네요") is dropped by rule, and Sonnet flags one that could go under any post.
+- The reply safety layers, pointed at the post: the political guard (a political post comes back as a skip), no invented experience ("저도", "써 봤는데", "~던데"), the fact check against the post text (general-knowledge background counts as unsupported), no links, @mentions, hashtags or follow requests, no jokes about illness, death or money trouble, 50 characters soft cap (shortened once) and 60 hard. Copying 9+ characters of the post is dropped.
+- When nothing good fits, `drafts` is empty and `skip` says why (`by: "guard" | "writer" | "checks"`).
 
 Write a post from the source's facts:
 

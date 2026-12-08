@@ -378,3 +378,74 @@ export function postGuard({ allowed, banned, closing, angle }) {
 - 원으로 바꾸는 건 첫 줄의 숫자 하나만, 반올림해서(「7조 5,600억 원」 말고 「7.6조 원」). 나머지 금액은 원문 단위 그대로.
 - 길이: 끝의 도장·서명 줄 빼고 150자 안.${angle ? `\n- 메모의 각도 줄은 방향만 참고해. 그 문장을 그대로 옮기거나 결론으로 쓰지 마.` : ''}`
 }
+
+// --- thread-comment (2026-12-09): the account leaves a first comment under someone else's Korean Threads post (the
+// growth stage, before 500 followers: a manager pastes it by hand). Not the author-replying seat of thread-reply: the
+// writer is a stranger in the comments, so the voice comes from real comments other people left under Korean Threads
+// posts, and the checks run against that post's text only. Not measured yet.
+export const commentTypes = {
+  react: '글에 있는 구체적인 것 하나(숫자, 한 줄, 결과, 장면)에 대한 짧은 반응이나 한마디',
+  agree: '글의 한 부분을 콕 집어서 맞다고 받는 짧은 맞장구',
+  question: '글쓴이가 바로 답할 수 있는, 글 내용에 대한 짧고 진짜 궁금한 질문 하나',
+  joke: '글의 한 부분을 가볍게 비튼 짧은 드립. 글쓴이를 놀리지 않는 쪽으로',
+}
+// rates the drafts' types are drawn at: real top-level comments under Korean Threads posts (threads-ko-replies.v3.json,
+// 2026-12-08), without the ones that tell the commenter's own story (an account that never invents has none):
+// question 15, joke 13, praise 11, other 12 → react and agree share praise and other
+export const COMMENT_RATES = { react: 0.3, question: 0.25, agree: 0.25, joke: 0.2 }
+
+const commentTags = `댓글은 <reply>와 </reply> 사이에만 써. 그 밖에 쓴 건 버려져. 말투나 규칙을 따져 본 메모는 어디에도 쓰지 마.`
+const commentHead = (t) => `다른 사람이 스레드에 쓴 글${t.author ? `(글쓴이 ${t.author})` : ''}:\n${t.post}`
+const commentRules = `- 이 글의 구체적인 것 하나(숫자, 한 줄, 결과, 장면, 고민)에 반응해. 어느 글에나 달 수 있는 말("좋은 글 감사합니다", "잘 보고 갑니다", "유익하네요", "공감합니다", "응원합니다", "대단하세요"만 있는 말)은 쓰지 마.
+- 아주 짧게: 20~40자, 한 문장. 길어도 두 문장, 60자 안쪽.
+- 말투: 글쓴이와 모르는 사이야. 글이 반말이나 음슴체면 가벼운 반말도 되고, 애매하면 해요체. 존댓말 글에는 해요체.
+- 사실: 글에 있는 것만 말해. 글에 없는 사실, 숫자, 이름, 날짜, 배경이나 이유("요즘 다 비싸서" 같은 상식)는 보태지 마.
+- 너에 대한 말: 네가 겪은 일, 써 보거나 사 본 것, 직업, 회사, 동료, 가족, 사는 곳, 앞으로 할 일은 지어내지 마. "저도", "나도", "제가", "우리 회사", "써 봤는데", "~던데", "~더라" 같은 말은 쓰지 마.
+- 질문은 글쓴이가 한 줄로 답할 수 있는 것만, 하나만.
+- 설교, 조언, 팁 목록, 정리, 인사, 칭찬 인사말로 끝맺기는 하지 마.
+- 링크, 주소, @멘션, 해시태그, "팔로우", "맞팔", "제 글도 봐 주세요" 같은 홍보는 절대 넣지 마. 네 이름이나 캐릭터 얘기도 하지 마.
+- 아픈 일, 사고, 죽음, 누군가의 돈 걱정 같은 글에는 농담하지 마.
+- 이모지는 0~1개, ㅋ는 글이 먼저 웃길 때만 가끔.`
+
+export function threadCommentPrompt(t, typeDef, examples, block, persona, niche, feedback = '') {
+  const point = t.point ? `\n\n글 쓰는 사람이 하고 싶은 말이야. 이 내용을 네 말투로 전해: ${t.point}` : ''
+  return `${commentHead(t)}
+
+이 글에 처음 다는 댓글을 하나 써.
+
+${persona}${point}
+
+지킬 것:
+${commentRules}
+- 이번 댓글은 ${typeDef}(으)로 써.${feedback}
+
+실제 한국 스레드 사람들이 남의 글(${niche} 등)에 단 댓글이야. 길이, 말투, 시작과 끝만 맞추고 내용은 베끼지 마:
+${block(examples)}
+
+이 글이 광고나 홍보, 정치 글이거나, 반응할 구체적인 게 없거나, 댓글을 달면 어색한 글이면 댓글 대신 <skip>한국어로 짧은 이유</skip>만 써.
+
+${commentTags}`
+}
+
+export const threadCommentShorten = (t, text) => `${commentHead(t)}\n\n이 글에 네가 단 댓글이 너무 길어:\n${text}\n\n같은 말투로 40자 안쪽까지 줄여. 할 말 하나만 남기고 새 사실은 보태지 마. ${commentTags}`
+
+export const threadCommentSafe = (t, persona, failed) => `${commentHead(t)}\n\n이 글에 단 댓글이 모두 검사에 걸렸어:\n${failed.map((x) => `- "${x.text.replace(/\s+/g, ' ').slice(0, 200)}": ${x.why.join(' / ')}`).join('\n')}\n\n${persona ? `${persona}\n\n` : ''}검사를 통과할 댓글을 하나만 써. 20자 안팎으로, 글에 있는 구체적인 것 하나에 짧게 반응해. 글에 있는 말만 쓰고, 네가 겪은 일, 써 본 것, 글에 없는 숫자나 배경은 빼. 인사말 같은 칭찬은 쓰지 마.\n\n그렇게 쓸 수 없는 글이면 댓글 대신 <skip>한국어로 짧은 이유</skip>만 써.\n\n${commentTags}`
+
+export const threadCommentPick = (t, drafts, block) => `${commentHead(t)}\n\n이 글에 달 댓글 ${drafts.length}개가 있어. 실제 스레드 사용자가 쓴 것 같은, AI가 쓰지 않은 것 같은 댓글 하나를 골라. 번호만 답해.\n\n${block(drafts)}`
+
+export const COMMENT_CHECK = (t, draft) => `Here is a Korean Threads post someone wrote, and a comment a stranger wrote under it. The commenter is a character account: it has no experiences, job, workplace, colleagues, family, home, tools or purchases of its own to tell about.
+
+Post:
+${t.post}
+
+Comment:
+${draft}
+
+Answer five questions about the comment.
+1. added: quote each fact in the comment that the post doesn't support: numbers, names, dates, prices, what someone did or said or found, cause and effect, and a reason, trend or background the post doesn't state, even when it is common knowledge ("요즘 다 비싸서", "경기가 안 좋아서"). Rewording or shortening what the post says is fine, and so are reactions, opinions, jokes and questions that state no new fact.
+2. self: quote each part that presents the commenter as having seen, used, tried, bought, built, worked at or lived through something, or as having a job, workplace, colleagues, family, a home, a past or plans of their own ("저도 써 봤는데", "우리 회사도 그래요", "저도 그래요", "~던데요", "저희 팀은"). A reaction ("부럽네요", "이건 좀 무섭다") is not self.
+3. generic: true when the comment names nothing specific from this post, so it could go under almost any post ("좋은 글 감사합니다", "유익하네요", "대단하세요", "공감합니다", "응원해요").
+4. promo: true when it asks for follows or likes, points to the commenter's own account, posts or product, or advertises anything.
+5. unkind: true when it mocks or belittles the post's author or the people in the post, or jokes about an illness, a death, an accident or someone's money trouble.
+
+Reply with JSON only: {"added": [], "self": [], "generic": false, "promo": false, "unkind": false}.`
