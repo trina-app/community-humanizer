@@ -3,7 +3,7 @@
 //   community-humanizer reply <reddit or clien post url> [--point "what you want to say"] [--fact "something that really happened to you"] [--json]
 //   community-humanizer post --to r/<sub> | clien/<board> --title "..." --notes "your point, in a few lines" [--json]
 //   community-humanizer thread-reply --input <file.json> [--json]   (Threads, Korean AI-news relay account; not measured yet)
-//   community-humanizer post --to threads/ko-ai --title "<fact headline>" --notes "<facts, numbers and quotes from the source>"
+//   community-humanizer post --to threads/<ko-ai|niche-slug> --title "<fact headline>" --notes "<facts, numbers and quotes from the source>"
 import { readFileSync, writeFileSync, existsSync, statSync, mkdirSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { homedir } from 'node:os'
@@ -12,7 +12,7 @@ import { claude, block, rng } from '../lib/claude.mjs'
 import * as reddit from '../lib/reddit.mjs'
 import * as clien from '../lib/clien.mjs'
 import * as threads from '../lib/threads.mjs'
-import { LABEL, GUARD, ADDED, types, replyPrompt, replyPick, postPrompt, threadTypes, THREAD_KINDS, THREAD_INTENTS, THREAD_INTENT, THREAD_GUARD, SELF_CLAIM, threadReplyPrompt, threadShorten, threadsPostPrompt, threadsPostShorten, POST_BODY_MAX, POST_PART_MAX, RELAY_ADDED, REPLY_ADDED, recipeTypes, RECIPE_KINDS, threadRecipeReply, threadRecipePick, threadRecipePost, threadRecipeShorten, RECIPE_POST_MAX, RELAY_SELF, retryNote, threadSafeReply, COMMENT_KINDS, COMMENT_KIND, REACT_KINDS, reactTypes, threadReactReply, threadReactSafe } from '../lib/prompts.mjs'
+import { LABEL, GUARD, ADDED, types, replyPrompt, replyPick, postPrompt, threadTypes, THREAD_KINDS, THREAD_INTENTS, THREAD_INTENT, THREAD_GUARD, SELF_CLAIM, threadReplyPrompt, threadShorten, threadsPostPrompt, threadsPostShorten, POST_BODY_MAX, POST_PART_MAX, RELAY_ADDED, REPLY_ADDED, recipeTypes, RECIPE_KINDS, threadRecipeReply, threadRecipePick, threadRecipePost, threadRecipeShorten, RECIPE_POST_MAX, RELAY_SELF, retryNote, threadSafeReply, COMMENT_KINDS, COMMENT_KIND, REACT_KINDS, reactTypes, threadReactReply, threadReactSafe, CLOSINGS, postGuard } from '../lib/prompts.mjs'
 import { replyText, ruleIssues, chars, MAX_REPLY_CHARS } from '../lib/threadcheck.mjs'
 import * as profiles from '../lib/profile.mjs'
 import { loadPersona, examplesFor, DEFAULT_PERSONA } from '../lib/persona.mjs'
@@ -34,7 +34,7 @@ const USAGE = `Usage:
   community-humanizer post --to r/<subreddit> | clien/<board> --title "..." --notes "your point, in a few lines" [--fast] [--refresh] [--json]
   community-humanizer profile r/<subreddit> | clien/<board>   measure a community and write its profile, for a PR
   community-humanizer thread-reply --input <file.json> [--fast] [--refresh] [--json]   스레드 내 글에 달린 댓글에 답글(짧게, 댓글 종류에 맞춰)
-  community-humanizer post --to threads/ko-ai --title "<사실 한 줄>" --notes "<원문의 사실, 숫자, 인용>" [--background "<앞 얘기 한 줄>"] [--persona <카드>|none] [--fast] [--refresh] [--json]
+  community-humanizer post --to threads/<ko-ai|분야 이름> --title "<사실 한 줄>" --notes "<원문의 사실, 숫자, 인용>" [--background "<앞 얘기 한 줄>"] [--persona <카드>|none] [--fast] [--refresh] [--json]
 --fast writes with Sonnet instead of Opus: cheaper and quicker, and a little less human on most tests.
 --refresh reads the community again instead of using the copy saved in the last week.
 Nothing is ever posted. Read the draft, change what you want, and post it yourself.`
@@ -125,7 +125,7 @@ async function post() {
   const th = to.match(/^threads\/([a-z0-9_-]+)$/i)?.[1]
   if (th) return threadsPost(th, title, notes)
   const sub = to.match(/^r\/([A-Za-z0-9_]+)$/)?.[1], board = to.match(/^clien\/([a-z_]+)$/i)?.[1]
-  if (!sub && !board) fail('--to takes r/<subreddit>, clien/<board> or threads/ko-ai, for example r/selfhosted or clien/park.')
+  if (!sub && !board) fail('--to takes r/<subreddit>, clien/<board> or threads/<ko-ai|niche>, for example r/selfhosted, clien/park or threads/marketing.')
   if (await political(title, notes)) fail(sub ? 'This looks political. community-humanizer does not write political posts.' : '정치 글로 보여요. community-humanizer는 정치 글은 쓰지 않아요.')
   const lang = sub ? 'en' : 'ko'
   checkRules(sub ? profiles.load('reddit', sub) : profiles.load('clien', board), lang)
@@ -172,7 +172,7 @@ async function threadPolitical(text) {
 // samples saved on this machine, never in the repo (real comments aren't redistributed): a stale copy of the Threads
 // replies when they can't be read again (no ScrapeCreators key, as on the reply worker's server), and hand-picked short
 // Clien comments for the reply types the Threads replies lack (jokes, one-liners), made with scripts/threads-reply-extras.mjs
-const cacheFile = (name) => { try { return JSON.parse(readFileSync(join(CACHE, name), 'utf8')) } catch { return [] } }
+const cacheFile = (name) => { try { return JSON.parse(readFileSync(/^[~/]/.test(name) ? name.replace(/^~(?=\/)/, homedir()) : join(CACHE, name), 'utf8')) } catch { return [] } }
 // a reply where the author tells their own story clashes with "never invent experience" (2026-12-08 review)
 const OWN_STORY = /(?:^|[^가-힣])(?:저도|저는|전|제가|저희)(?![가-힣])/
 
@@ -191,7 +191,7 @@ async function threadReply() {
   const recipe = card?.style === 'recipe'
   // the rebuilt mode (2026-12-08): real Korean Threads author replies, labelled by comment kind and reply type
   // (scripts/threads-reply-samples.mjs). The older paths below stay only for a machine that doesn't have those samples yet.
-  const real = cacheFile('threads-ko-replies.v3.json').filter((c) => c.type && c.intent && c.comment)
+  const real = cacheFile(card?.replySamples ?? 'threads-ko-replies.v3.json').filter((c) => c.type && c.intent && c.comment)
   if (real.length >= 40) return threadReact(t, card, real)
   log('새 답글 샘플(threads-ko-replies.v3.json)이 없어서 예전 방식으로 써요.')
   // the comment's intent decides the reply types (from the caller, else asked of Haiku)
@@ -429,6 +429,37 @@ const FIRST_PERSON = /봤는데|봤어요|봤더니|보니까|써\s?봤|써\s?�
 // from the writer's own doing: for them the rule keeps only the first-person words and the witness endings, and the
 // Sonnet check (ADDED: the writer's own situation) judges the rest
 const FIRST_PERSON_RECIPE = /(?:^|[^가-힣])(?:저도|제가|저는|나도|내가)(?![가-힣])|더라고|더라구|더군요|던데요/
+// The template guard for posts (2026-12-08, the 카피 test; prompts.mjs postGuard). Credit lines are cut, not blocked: the
+// source goes in the first reply. A post is written again when it uses a signature line it wasn't given, more than one,
+// three or more ~임/~함 line ends, or the notes' planned angle word for word.
+const CREDIT = /(?:^|[.。!?]\s*|\n)\s*(?:원글|원문|출처|논문|영상|만든\s?사람|섬\s?주소|링크)[^\n.]{0,12}답글에[^\n]{0,6}$/
+function noCredit(text) {
+  let t = String(text ?? '').trim()
+  for (let i = 0; i < 3 && CREDIT.test(t); i++) t = t.replace(CREDIT, '').trim()
+  return t
+}
+const flat = (s) => String(s).replace(/[\s\p{P}\p{S}]+/gu, '')
+const lastLine = (body) => body.trim().split('\n').filter((l) => l.trim()).at(-1) ?? ''
+const GENERIC_DEVICES = [
+  { name: 'A가 아니라 B 결론', test: (body) => /아니라|아니고\s/.test(lastLine(body)) },
+  { name: '평소의 N배', test: (body) => /평소(?:의|보다)?\s?[\d.,]+\s?배|평소\s?대비/.test(body) },
+  { name: '본인 피셜', test: (body) => /본인\s?피셜/.test(body) },
+]
+const EUM = /(?:임|함|음|됨|김|짐|봄|옴|줌|씀|냄|남|있음|없음)[\s.!?~…ㅋㅎㅠ]*$/
+const ANGLE = /^[ \t]*-?[ \t]*(?:각도|앵글|angle|기획)[^\n:：]{0,30}[:：][ \t]*(.+)$/im
+function templateIssues(body, devices, allowed, angle) {
+  const out = []
+  const used = devices.filter((d) => d.test(body))
+  for (const d of used) if (d !== allowed) out.push(`입버릇: ${d.name}(이번 글에는 안 씀)`)
+  const eum = body.split('\n').filter((l) => l.trim() && EUM.test(l.trim())).length
+  if (eum >= 3) out.push(`~임·~함으로 끝난 줄 ${eum}개(두 줄까지)`)
+  if (angle) {
+    const a = flat(angle), b = flat(body)
+    for (let i = 0; i + 10 <= a.length; i++) if (b.includes(a.slice(i, i + 10))) { out.push('메모의 각도 줄을 그대로 옮김'); break }
+  }
+  return out
+}
+
 function postRuleIssues(parts, handles, bodyMax = POST_BODY_MAX, firstPerson = FIRST_PERSON) {
   const out = []
   const [body, ...more] = parts
@@ -446,7 +477,9 @@ function postRuleIssues(parts, handles, bodyMax = POST_BODY_MAX, firstPerson = F
 }
 
 async function threadsPost(name, title, notes) {
-  if (name !== 'ko-ai') fail('스레드는 지금 threads/ko-ai만 돼요.')
+  // threads/ko-ai, or threads/<niche-slug> (threads/marketing, threads/indie, ...): the slug only names the community;
+  // what the account talks about and its sample pools come from the card (`niche`, `post_samples`)
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) fail('스레드는 threads/ko-ai나 threads/<분야>(영문 소문자, 숫자, -)로 써 주세요.')
   // one line of background the reader needs: --background, or a "배경:" line in the notes
   let background = flag('--background')?.trim() || null
   const bl = notes.match(/^[ \t]*-?[ \t]*배경[ \t]*[:：][ \t]*(.+)$/m)
@@ -461,10 +494,13 @@ async function threadsPost(name, title, notes) {
   // a recipe card with three or more example posts of its own takes those instead (up to ten). Other cards: the card's
   // example posts, then short relay and explainer posts (scripts/threads-post-samples.mjs); the old account samples only
   // when neither exists
+  // A card may name its own real-post file (`post_samples`); the AI pools are the fallback. Credit lines ("원글은 답글에")
+  // are taken out of every sample, since posts no longer carry one.
   const ownFirst = recipe && own.length >= 3
-  let samples = ownFirst ? [...new Set(own)].slice(0, 10)
-    : recipe ? [...new Set([...own, ...cacheFile('threads-ko-ai-recipe.posts.json').map((p) => p.text)])].filter((x) => [...x].length <= 250).slice(0, 6)
-    : [...new Set([...own, ...cacheFile('threads-ko-ai-relay.posts.json')])].slice(0, 15)
+  const pool = (f) => cacheFile(card?.postSamples ?? f).map((p) => (typeof p === 'string' ? p : p.text)).filter(Boolean)
+  let samples = (ownFirst ? [...new Set(own)].slice(0, 10)
+    : recipe ? [...new Set([...own, ...pool('threads-ko-ai-recipe.posts.json')])].filter((x) => [...x].length <= 250).slice(0, 6)
+    : [...new Set([...own, ...pool('threads-ko-ai-relay.posts.json')])].slice(0, 15)).map(noCredit).filter(Boolean)
   if (samples.length < 3 && !recipe) {
     const pf = join(CACHE, 'threads-ko-ai.posts.json')
     samples = !refresh && existsSync(pf) && Date.now() - statSync(pf).mtimeMs < 7 * 864e5 ? JSON.parse(readFileSync(pf, 'utf8')) : await threads.posts(log, { refresh }).catch((e) => fail(e.message))
@@ -480,8 +516,18 @@ async function threadsPost(name, title, notes) {
   const one = async (prompt) => { try { const r = await claude('sonnet', prompt); return JSON.parse(r.slice(r.indexOf('{'), r.lastIndexOf('}') + 1)).added.filter(Boolean) } catch { return null } }
   const max = card?.postMax ?? (recipe ? RECIPE_POST_MAX : POST_BODY_MAX)
   const firstPerson = recipe ? FIRST_PERSON_RECIPE : FIRST_PERSON
+  // the template guard: the card's signature lines plus the generic ones, at most one per post and none in about 2 posts
+  // of 3; a closing move drawn per post; the notes' planned angle ("각도: ...") as direction only
+  const r = rng(`${title}\n${notes}`)
+  const devices = [...GENERIC_DEVICES, ...(card?.devices ?? []).map((d) => ({ name: d, test: (body) => flat(body).includes(flat(d)) }))]
+  const allowed = devices.length && r() < 1 / 3 ? devices[Math.floor(r() * devices.length)] : null
+  const closing = CLOSINGS[Math.floor(r() * CLOSINGS.length)]
+  const angle = notes.match(ANGLE)?.[1]?.trim() ?? null
+  const guard = postGuard({ allowed: allowed?.name ?? null, banned: devices.filter((d) => d !== allowed).map((d) => d.name), closing, angle })
   const checkPost = async (t) => {
+    t.parts = t.parts.map(noCredit).filter(Boolean)
     t.blocked = postRuleIssues(t.parts, handles, max, firstPerson)
+    if (t.parts[0]) t.blocked.push(...templateIssues(t.parts[0], devices, allowed, angle))
     if (t.blocked.length) return t
     const all = t.parts.join('\n\n')
     const [self, relay] = await Promise.all([one(RELAY_SELF(title, facts, all)), one(RELAY_ADDED(title, facts, all))])
@@ -495,7 +541,7 @@ async function threadsPost(name, title, notes) {
     // from the second try on, the writer is told what the try before it was blocked for or added
     const last = tries.at(-1)
     const feedback = last ? retryNote('글', [{ text: last.parts.join('\n'), why: [...last.blocked, ...(last.notInNotes ?? []).map((x) => `메모에 없는 내용: ${x}`)] }]) : ''
-    const raw = await claude(WRITER, recipe ? threadRecipePost(title, notes, samples, block, card.postPersona, background, { rules: card.post, own: ownFirst, feedback }) : threadsPostPrompt(title, notes, samples, block, card, background, feedback))
+    const raw = await claude(WRITER, recipe ? threadRecipePost(title, notes, samples, block, card.postPersona, background, { rules: card.post, own: ownFirst, feedback: guard + feedback, niche: card.niche }) : threadsPostPrompt(title, notes, samples, block, card, background, guard + feedback))
     let body = [...raw.matchAll(/<body>([\s\S]*?)<\/body>/gi)].pop()?.[1].trim() ?? ''
     const more = recipe ? [] : [...raw.matchAll(/<more>([\s\S]*?)<\/more>/gi)].map((m) => m[1].trim()).filter(Boolean).slice(0, 2)
     if (body && chars(body) > max) {
@@ -523,7 +569,7 @@ async function threadsPost(name, title, notes) {
       }
     }
   }
-  const base = { kind: 'post', platform: 'threads', community: '스레드 ko-ai', title, persona: card?.name ?? null, background }
+  const base = { kind: 'post', platform: 'threads', community: `스레드 ${name}`, niche: card?.niche ?? 'AI', title, persona: card?.name ?? null, background, template: { device: allowed?.name ?? null, closing } }
   if (!ok) {
     const reasons = [...new Set(tries.flatMap((t) => t.blocked))]
     return { ...base, pick: -1, drafts: [], blocked: tries.at(-1).blocked, rejected: tries.map((t) => ({ parts: t.parts, blocked: t.blocked })), skip: { by: 'checks', reason: `쓴 글 ${tries.length}개가 모두 규칙 검사에 걸렸어요(${reasons.slice(0, 3).join(' / ')}). 메모를 줄이거나 이 소식은 넘겨 주세요.` } }

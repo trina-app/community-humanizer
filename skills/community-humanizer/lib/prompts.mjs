@@ -122,7 +122,7 @@ const threadHead = (t) => `네 스레드 글:\n${t.post}${t.source_text ? `\n\n�
 
 export function threadReplyPrompt(t, typeDef, examples, block, card, feedback = '') {
   const point = t.point ? `\n\n하고 싶은 말이야. 이 내용을 네 말투로 전해: ${t.point}` : ''
-  const ex = `실제 사람들이 쓴 짧은 답글과 댓글이야. "댓글/답글"은 AI 얘기를 쓰는 한국 스레드 계정 주인이 자기 글에 달린 댓글에 단 답글이고, "클리앙 댓글"은 클리앙에 달린 짧은 댓글이야. 이런 종류인 것부터 보여 줄게. 길이, 말투, 시작과 끝만 맞추고 내용은 베끼지 마`
+  const ex = `실제 사람들이 쓴 짧은 답글과 댓글이야. "댓글/답글"은 ${card?.niche ?? 'AI'} 얘기를 쓰는 한국 스레드 계정 주인이 자기 글에 달린 댓글에 단 답글이고, "클리앙 댓글"은 클리앙에 달린 짧은 댓글이야. 이런 종류인 것부터 보여 줄게. 길이, 말투, 시작과 끝만 맞추고 내용은 베끼지 마`
   return `${threadHead(t)}\n\n이 댓글에 답글을 써.\n\n${personaThreadReply(card)}${point}\n\n${typeDef}(으)로 써.${feedback}\n\n${ex}:\n${block(examples)}\n\n${replyTags}`
 }
 
@@ -130,7 +130,7 @@ export function threadReplyPrompt(t, typeDef, examples, block, card, feedback = 
 export const threadShorten = (t, text) => `${threadHead(t)}\n\n이 댓글에 네가 쓴 답글이 너무 길어:\n${text}\n\n같은 말투로 40자 안쪽까지 줄여. 할 말 하나만 남기고 설명은 빼. 새 사실은 보태지 마. ${replyTags}`
 
 // the comment's intent, asked only when the caller didn't pass it
-export const THREAD_INTENT = (t) => `A Korean comment under a Threads post that relays AI news:\n\n${t.comment}\n\nWhich one fits it best? question, praise, joke (a playful 드립 or wordplay that laughs along), disagree, sarcasm (hostile or mocking: 비꼼, 조롱 toward the post, the account or the people in the news), insult, spam, takedown (asks to delete, or a copyright or credit complaint), other. Answer with the word only.`
+export const THREAD_INTENT = (t) => `A Korean comment under a Threads post that relays news:\n\n${t.comment}\n\nWhich one fits it best? question, praise, joke (a playful 드립 or wordplay that laughs along), disagree, sarcasm (hostile or mocking: 비꼼, 조롱 toward the post, the account or the people in the news), insult, spam, takedown (asks to delete, or a copyright or credit complaint), other. Answer with the word only.`
 
 // The shared GUARD asks Haiku about a whole post and refuses anything that isn't a clear no, which caught a joke about
 // AI taking jobs (2026-12-08). For Threads replies only elections, politicians, parties and government political
@@ -241,10 +241,11 @@ export const threadRecipePick = (t, drafts, block) => `${threadHead(t)}\n\n답�
 export const RECIPE_POST_MAX = 480
 // rules: a card's "## 글 말투", if any. own: the samples start with the card's own example posts (written for the card,
 // not real posts). feedback: what the try before this one was blocked for.
-export function threadRecipePost(title, notes, samples, block, persona, background, { rules = '', own = false, feedback = '' } = {}) {
+// niche: what the card's account talks about (the card's `niche`, default AI)
+export function threadRecipePost(title, notes, samples, block, persona, background, { rules = '', own = false, feedback = '', niche = 'AI' } = {}) {
   const intro = own
-    ? '이 계정 말투로 쓴 글과 한국 스레드에서 AI 얘기를 하는 계정들의 실제 글이야. 길이, 줄 바꿈, 말투만 맞추고 내용과 문장은 베끼지 마'
-    : '한국 스레드에서 AI 얘기를 하는 계정들의 실제 글이야. 여기 사람들이 글 쓰는 방식(길이, 줄 바꿈, 말투)만 맞추고 내용은 베끼지 마'
+    ? `이 계정 말투로 쓴 글과 한국 스레드에서 ${niche} 얘기를 하는 계정들의 실제 글이야. 길이, 줄 바꿈, 말투만 맞추고 내용과 문장은 베끼지 마`
+    : `한국 스레드에서 ${niche} 얘기를 하는 계정들의 실제 글이야. 여기 사람들이 글 쓰는 방식(길이, 줄 바꿈, 말투)만 맞추고 내용은 베끼지 마`
   return `스레드에 올릴 글을 써. 남의 소식을 옮기는 글이야.\n\n소식 한 줄: ${title}\n메모(원문에서 가져온 사실, 숫자, 인용):\n${notes}${background ? `\n배경(읽는 사람이 알아야 할 앞 얘기): ${background}` : ''}\n\n${persona} 링크, @멘션, 해시태그, 계정 아이디는 쓰지 마.${rules ? `\n\n${rules}` : ''}${feedback}\n\n${intro}:\n${block(samples)}\n\n본문은 <body>와 </body> 사이에 써. 그 밖에 쓴 건 버려져.`
 }
 export const threadRecipeShorten = (notes, body, max = RECIPE_POST_MAX) => `스레드 글이 너무 길어(${[...body].length}자):\n${body}\n\n같은 말투로 ${max}자 안으로 줄여. 제일 할 말만 남기고 새 사실은 보태지 마.\n\n바탕이 된 메모:\n${notes}\n\n본문만 <body>와 </body> 사이에 써.`
@@ -347,3 +348,21 @@ ${replyTags}`
 
 // the last try when every draft was dropped: a short reaction from the post alone, or a skip with a reason
 export const threadReactSafe = (t, persona, failed) => `${threadHead(t)}\n\n이 댓글에 단 답글이 모두 검사에 걸렸어:\n${failed.map((x) => `- "${x.text.replace(/\s+/g, ' ').slice(0, 200)}": ${x.why.join(' / ')}`).join('\n')}\n\n${persona ? `${persona}\n\n` : ''}검사를 통과할 답글을 하나만 써. 15자 안팎의 짧은 반응으로("그쵸 ㅎㅎ", "감사해요", "인정"). 글과 원문에 있는 말만 쓰고, 네가 겪은 일, 써 본 것, 습관, 앞으로 할 일, 글에 없는 숫자는 빼. "모르겠어요"는 쓰지 마. 비꼬는 댓글에는 해요체로.\n\n짧은 반응도 어색하거나 지어내지 않고는 답할 수 없는 댓글이면(계정 주인 개인에 대한 질문처럼) 답글 대신 <skip>한국어로 짧은 이유</skip>만 써.\n\n${replyTags}`
+
+// The post's template guard (2026-12-08, the 카피 test: posts 33 / 41 vs real 67 / 50; the judges named the card formula as
+// the tell: an "A가 아니라 B" conclusion in every post, ~임 memo lines, "평소의 N배", "본인 피셜" and "원글은 답글에"
+// everywhere). Built per post in bin/voice.mjs: which signature device this post may use (most posts: none), how it ends,
+// no credit line, and the notes' planned angle as direction only.
+export const CLOSINGS = [
+  '한 줄 드립으로 끝내.',
+  '마지막 사실에서 그냥 멈춰. 덧붙이는 한마디 없이.',
+  '눈에 띈 작은 것 하나를 짚는 한 줄로 끝내. 결론이나 교훈은 말고.',
+  '결론 없이 끝내. 정리하거나 평가하는 줄을 쓰지 마.',
+]
+export function postGuard({ allowed, banned, closing, angle }) {
+  return `\n\n이번 글에서 지킬 것(카드 규칙보다 먼저야):
+- ${allowed ? `입버릇은 「${allowed}」 하나만 써도 돼(안 써도 돼). 다른 입버릇은 쓰지 마: ${banned.map((x) => `「${x}」`).join(', ')}.` : `입버릇은 이번 글에 쓰지 마: ${banned.map((x) => `「${x}」`).join(', ')}.`}
+- 끝맺음: ${closing}
+- 「원글은 답글에」, 「출처는 답글에」 같은 출처 줄은 쓰지 마. 출처는 첫 답글에 따로 달려.
+- 줄 끝을 섞어. ~임, ~함으로 끝나는 줄은 두 줄까지.${angle ? `\n- 메모의 각도 줄은 방향만 참고해. 그 문장을 그대로 옮기거나 결론으로 쓰지 마.` : ''}`
+}

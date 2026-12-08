@@ -2,6 +2,7 @@
 name: relay-eum
 about: A Korean account that relays foreign tech and AI news in short 음슴체 lines, facts first. Built from the voice of one real Korean Threads account that does this (relay posts), plus the number-first hook of a second one (practical posts). Voice only: the example posts live on your machine, never in this repo.
 examples: ~/.cache/community-humanizer/personas/relay-eum.examples.json
+niche: AI
 ---
 
 ## 페르소나

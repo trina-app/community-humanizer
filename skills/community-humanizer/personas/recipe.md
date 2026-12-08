@@ -2,6 +2,7 @@
 name: recipe
 about: The measured Clien recipe moved to Threads. The reply paragraph is personaKo (Clien test, 2026-11-26) and the post paragraph is the MESSY post paragraph (post test, 2026-11-27), each changed only where Threads and a news relay account need it: the seat (the account owner, its own post) and the relay's limits (nothing it saw, used or did itself, no habits, no number outside the post and its source). No voice rules: real Korean Threads replies and posts set the voice. One tuning from measured features (benchmark/threads, dev items only): the post paragraph drops "leave a half-finished sentence as it is" and says posts here are mostly short, so say the main thing rather than all the notes, the way the reply paragraph says replies here are mostly short (first drafts were 194-301 characters with 36% of blocks unfinished; real Korean AI posts with 100+ likes: 94 and 7%).
 style: recipe
+niche: AI
 ---
 
 ## 답글 페르소나

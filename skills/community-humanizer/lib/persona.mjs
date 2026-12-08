@@ -22,6 +22,14 @@ const DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'personas')
 // Front matter a card may also have:
 //   character: the character's name, written only here; "{이름}" in the card's text becomes it (so a rename is one line)
 //   post_max:  a cap on the post body in characters (default: the mode's own cap)
+//   niche:     what the account and its sample accounts talk about, in Korean (default AI): "마케팅", "해외 창업·인디해커",
+//              "경제·돈 이야기". The prompts say "한국 스레드에서 <niche> 얘기를 하는 계정들"
+//   post_samples, reply_samples: the card's own real-sample files (a name in ~/.cache/community-humanizer, or a ~/ or
+//              absolute path). Without them a card uses the AI pools (threads-ko-ai-recipe.posts.json or
+//              threads-ko-ai-relay.posts.json for posts, threads-ko-replies.v3.json for replies)
+//   devices:   the card's signature lines, split by " | " (e.g. 본인 피셜 | (실화임) | 작은 글씨 읽어 봄). A post may use
+//              at most one, in about 1 post in 3 (bin/voice.mjs, the 2026-12-08 카피 test: the same devices in every post
+//              were what the judges called the AI tell)
 export const DEFAULT_PERSONA = process.env.COMMUNITY_HUMANIZER_PERSONA?.trim() || 'relay-eum'
 
 // "## 예시 글": example posts written for the card (ours, so they may live in the repo), split by "<!-- key -->" lines.
@@ -51,8 +59,9 @@ export function loadPersona(name = DEFAULT_PERSONA) {
   const ex = meta.examples?.replace(/^~(?=\/)/, homedir())
   if (ex && existsSync(ex)) try { for (const x of JSON.parse(readFileSync(ex, 'utf8'))) { const text = String(x?.text ?? x).trim(); if (text) examples.push({ key: x?.key ?? null, text }) } } catch {}
   const postMax = Number(meta.post_max) > 0 ? Number(meta.post_max) : null
+  const devices = (meta.devices ?? '').split(/\s+\|\s+/).map((x) => x.trim()).filter(Boolean)
   // style "recipe": a persona paragraph for replies and one for posts (the recipe prompts in prompts.mjs), plus any rules
-  return { name, style: meta.style ?? 'card', character: meta.character ?? null, postMax, persona: section('페르소나'), post: section('글 말투'), reply: section('답글 말투'), never: section('하지 않음'), replyPersona: section('답글 페르소나'), postPersona: section('글 페르소나'), examples }
+  return { name, style: meta.style ?? 'card', character: meta.character ?? null, postMax, niche: meta.niche || 'AI', postSamples: meta.post_samples || null, replySamples: meta.reply_samples || null, devices, persona: section('페르소나'), post: section('글 말투'), reply: section('답글 말투'), never: section('하지 않음'), replyPersona: section('답글 페르소나'), postPersona: section('글 페르소나'), examples }
 }
 
 // the example posts a post on this story may see: none from the same source (its key in the title or notes)
