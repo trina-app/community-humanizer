@@ -51,11 +51,12 @@ node "<this skill's folder>/bin/voice.mjs" thread-reply --input comment.json
 ```
 
 ```json
-{ "post": "<our post text>", "source_text": "<the original the post relays>", "comment": "<the comment to answer>", "context": ["<earlier comments in the chain, oldest first>"], "point": "<optional: what to say>" }
+{ "post": "<our post text>", "source_text": "<the original the post relays>", "comment": "<the comment to answer>", "context": ["<earlier comments in the chain, oldest first>"], "point": "<optional: what to say>", "intent": "<optional: the comment's intent, e.g. sarcasm>" }
 ```
 
 - The voice comes from replies that Korean AI creators on Threads wrote to commenters under their own posts. If fewer than 5 are available, it uses Clien 모두의공원 comments instead and says so.
 - It answers in 해요체, or 반말 only to a clearly friendly 반말 comment. It says only what the post or `source_text` says. If the post doesn't say it, it points to the source at the end of the post. Drafts with a link, an @mention or over 480 characters are flagged.
+- Fact check: each draft is checked against the post and `source_text`. A draft that states a fact, number or pairing they don't support is dropped ("A and B go to C/D" doesn't say A goes to C). A 반말 draft is dropped when the comment is sarcastic (from `intent`, or asked of Haiku when `intent` is missing). If every draft is dropped, it writes once more; if that fails too, `drafts` is empty and `pick` is -1. Dropped drafts and the reasons are in `dropped`.
 
 Write a post from the source's facts:
 

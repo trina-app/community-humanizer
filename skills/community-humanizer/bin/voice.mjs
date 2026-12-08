@@ -12,7 +12,7 @@ import { claude, block, rng } from '../lib/claude.mjs'
 import * as reddit from '../lib/reddit.mjs'
 import * as clien from '../lib/clien.mjs'
 import * as threads from '../lib/threads.mjs'
-import { LABEL, GUARD, ADDED, types, replyPrompt, replyPick, postPrompt, threadTypes, threadReplyPrompt, threadReplyPick, threadsPostPrompt, RELAY_ADDED } from '../lib/prompts.mjs'
+import { LABEL, GUARD, ADDED, types, replyPrompt, replyPick, postPrompt, threadTypes, threadReplyPrompt, threadReplyPick, threadsPostPrompt, RELAY_ADDED, REPLY_ADDED, SARCASM } from '../lib/prompts.mjs'
 import * as profiles from '../lib/profile.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -186,11 +186,33 @@ async function threadReply() {
   }
   const kinds = drawTypes(t.comment, rates, threadTypes, examples)
   if (!kinds.length) fail('배울 실제 답글이 아직 부족해요.')
-  log(`답글 ${kinds.length}개를 쓰는 중이에요(${kinds.join(', ')})...`)
-  const drafts = await Promise.all(kinds.map((k) => claude(WRITER, threadReplyPrompt(t, threadTypes[k], examples(k), block, fromClien))))
-  const pick = await claude('haiku', threadReplyPick(t, drafts, block))
-  const k = Math.min(drafts.length, Math.max(1, parseInt(pick.match(/\d+/)?.[0] ?? '1'))) - 1
-  return { kind: 'thread-reply', platform: 'threads', community: '스레드 ko-ai', voice: fromClien ? 'clien/park' : 'threads', pick: k, drafts: drafts.map((text, i) => ({ type: kinds[i], text, issues: threadIssues(text) })) }
+  // fact check (like the post mode's ADDED): a draft that states a fact, number or pairing that isn't in the post or
+  // source_text is dropped, and so is a 반말 draft when the comment is sarcastic. A draft whose check fails is dropped too.
+  const sarcastic = t.intent ? t.intent === 'sarcasm' : claude('haiku', SARCASM(t)).then((a) => /^\s*yes\b/i.test(a), () => false)
+  const check = async (text) => {
+    try {
+      const r = await claude('sonnet', REPLY_ADDED(t, text))
+      const j = JSON.parse(r.slice(r.indexOf('{'), r.lastIndexOf('}') + 1))
+      const why = (j.added ?? []).filter(Boolean).map((s) => `원문에 없는 내용: ${s}`)
+      if (j.banmal === true && (await sarcastic)) why.push('비꼬는 댓글에 반말')
+      return why
+    } catch { return ['검사하지 못함'] }
+  }
+  const kept = [], dropped = []
+  for (let round = 1; round <= 2 && !kept.length; round++) {
+    if (round === 2) log('모든 답글이 검사에 걸려서 한 번 더 써요...')
+    else log(`답글 ${kinds.length}개를 쓰는 중이에요(${kinds.join(', ')})...`)
+    const texts = await Promise.all(kinds.map((k) => claude(WRITER, threadReplyPrompt(t, threadTypes[k], examples(k), block, fromClien))))
+    const whys = await Promise.all(texts.map(check))
+    texts.forEach((text, i) => (whys[i].length ? dropped : kept).push({ type: kinds[i], text, issues: threadIssues(text), ...(whys[i].length ? { dropped: whys[i] } : {}) }))
+  }
+  let k = -1
+  if (kept.length === 1) k = 0
+  else if (kept.length > 1) {
+    const pick = await claude('haiku', threadReplyPick(t, kept.map((d) => d.text), block))
+    k = Math.min(kept.length, Math.max(1, parseInt(pick.match(/\d+/)?.[0] ?? '1'))) - 1
+  }
+  return { kind: 'thread-reply', platform: 'threads', community: '스레드 ko-ai', voice: fromClien ? 'clien/park' : 'threads', sarcastic: await sarcastic, pick: k, drafts: kept, dropped }
 }
 
 async function threadsPost(name, title, notes) {
@@ -241,8 +263,10 @@ if (res.platform === 'threads') res.credits = threads.credits() // ScrapeCreator
 if (asJson) console.log(JSON.stringify(res, null, 1))
 else if (res.platform === 'threads') {
   const d = res.drafts[res.pick]
-  console.log(d.text)
-  if (d.issues.length) console.error(`\n(고칠 것: ${d.issues.join(', ')})`)
+  if (d) console.log(d.text)
+  else console.error('검사를 통과한 답글이 없어요. 이 댓글에는 직접 답하거나 답하지 않는 게 좋겠어요.')
+  if (d?.issues.length) console.error(`\n(고칠 것: ${d.issues.join(', ')})`)
+  if (res.dropped?.length) { console.error('\n--- 검사에 걸려서 뺀 답글 ---'); for (const r of res.dropped) console.error(`[${r.type}] ${r.text}\n(${r.dropped.join(' / ')})\n`) }
   const rest = res.drafts.filter((_, i) => i !== res.pick)
   if (rest.length) { console.error('\n--- 다른 답글 ---'); for (const r of rest) console.error(`[${r.type}] ${r.text}${r.issues.length ? `\n(고칠 것: ${r.issues.join(', ')})` : ''}\n`) }
   if (res.voice === 'clien/park') console.error('\n(스레드 답글 샘플이 부족해서 클리앙 모두의공원 댓글로 말투를 맞췄어요.)')
