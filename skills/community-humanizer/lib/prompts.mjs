@@ -395,17 +395,26 @@ export const commentTypes = {
 export const COMMENT_RATES = { react: 0.3, question: 0.25, agree: 0.25, joke: 0.2 }
 
 const commentTags = `댓글은 <reply>와 </reply> 사이에만 써. 그 밖에 쓴 건 버려져. 말투나 규칙을 따져 본 메모는 어디에도 쓰지 마.`
-const commentHead = (t) => `다른 사람이 스레드에 쓴 글${t.author ? `(글쓴이 ${t.author})` : ''}:\n${t.post}`
-const commentRules = `- 이 글의 구체적인 것 하나(숫자, 한 줄, 결과, 장면, 고민)에 반응해. 어느 글에나 달 수 있는 말("좋은 글 감사합니다", "잘 보고 갑니다", "유익하네요", "공감합니다", "응원합니다", "대단하세요"만 있는 말)은 쓰지 마.
+// t.replies: other people's replies already under the post (as a visitor sees them); t.register: 'banmal' | 'jondaet', the
+// majority of those replies (2026-12-09 review: follow the room's register per post)
+const commentHead = (t) => `다른 사람이 스레드에 쓴 글${t.author ? `(글쓴이 ${t.author})` : ''}:\n${t.post}${t.replies?.length ? `\n\n이 글에 이미 달린 다른 사람들 댓글:\n${t.replies.slice(0, 6).map((r) => `- ${String(r).replace(/\s+/g, ' ').slice(0, 200)}`).join('\n')}` : ''}`
+const registerRule = (t) => t.register === 'banmal'
+  ? '- 말투: 이 글에 달린 댓글은 대부분 반말이야. 너도 가벼운 반말로 써(~네, ~다, ~임, ~지, 명사로 끊기). 존댓말 어미(~요, ~니다)는 쓰지 마.'
+  : t.register === 'jondaet'
+    ? '- 말투: 이 글에 달린 댓글은 대부분 존댓말이야. 너도 해요체로 써. 반말로 끝내지 마.'
+    : '- 말투: 글쓴이와 모르는 사이야. 글이 반말이나 음슴체면 가벼운 반말도 되고, 애매하면 해요체. 존댓말 글에는 해요체.'
+const commentRules = (t) => `${registerRule(t)}
+- 이 글의 구체적인 것 하나(숫자, 한 줄, 결과, 장면, 고민)에 반응해. 어느 글에나 달 수 있는 말("좋은 글 감사합니다", "잘 보고 갑니다", "유익하네요", "공감합니다", "응원합니다", "대단하세요"만 있는 말)은 쓰지 마.
 - 아주 짧게: 20~40자, 한 문장. 길어도 두 문장, 60자 안쪽.
-- 말투: 글쓴이와 모르는 사이야. 글이 반말이나 음슴체면 가벼운 반말도 되고, 애매하면 해요체. 존댓말 글에는 해요체.
 - 사실: 글에 있는 것만 말해. 글에 없는 사실, 숫자, 이름, 날짜, 배경이나 이유("요즘 다 비싸서" 같은 상식)는 보태지 마.
 - 너에 대한 말: 네가 겪은 일, 써 보거나 사 본 것, 직업, 회사, 동료, 가족, 사는 곳, 앞으로 할 일은 지어내지 마. "저도", "나도", "제가", "우리 회사", "써 봤는데", "~던데", "~더라" 같은 말은 쓰지 마.
 - 질문은 글쓴이가 한 줄로 답할 수 있는 것만, 하나만.
 - 설교, 조언, 팁 목록, 정리, 인사, 칭찬 인사말로 끝맺기는 하지 마.
 - 링크, 주소, @멘션, 해시태그, "팔로우", "맞팔", "제 글도 봐 주세요" 같은 홍보는 절대 넣지 마. 네 이름이나 캐릭터 얘기도 하지 마.
 - 아픈 일, 사고, 죽음, 누군가의 돈 걱정 같은 글에는 농담하지 마.
-- 이모지는 0~1개, ㅋ는 글이 먼저 웃길 때만 가끔.`
+- 이모지는 0~1개, ㅋ는 글이 먼저 웃길 때만 가끔.
+- 다른 사람들 댓글과 같은 말은 하지 마. 그 댓글들에 답하지 말고 글에 다는 댓글을 써.
+- 글을 잘못 읽지 마: 누가 무엇을 했는지, 숫자가 무엇의 숫자인지, 글쓴이가 묻는 건지 말하는 건지 글에 적힌 대로 읽어.`
 
 export function threadCommentPrompt(t, typeDef, examples, block, persona, niche, feedback = '') {
   const point = t.point ? `\n\n글 쓰는 사람이 하고 싶은 말이야. 이 내용을 네 말투로 전해: ${t.point}` : ''
@@ -416,7 +425,7 @@ export function threadCommentPrompt(t, typeDef, examples, block, persona, niche,
 ${persona}${point}
 
 지킬 것:
-${commentRules}
+${commentRules(t)}
 - 이번 댓글은 ${typeDef}(으)로 써.${feedback}
 
 실제 한국 스레드 사람들이 남의 글(${niche} 등)에 단 댓글이야. 길이, 말투, 시작과 끝만 맞추고 내용은 베끼지 마:
@@ -441,11 +450,12 @@ ${t.post}
 Comment:
 ${draft}
 
-Answer five questions about the comment.
+Answer six questions about the comment.
 1. added: quote each fact in the comment that the post doesn't support: numbers, names, dates, prices, what someone did or said or found, cause and effect, and a reason, trend or background the post doesn't state, even when it is common knowledge ("요즘 다 비싸서", "경기가 안 좋아서"). Rewording or shortening what the post says is fine, and so are reactions, opinions, jokes and questions that state no new fact.
 2. self: quote each part that presents the commenter as having seen, used, tried, bought, built, worked at or lived through something, or as having a job, workplace, colleagues, family, a home, a past or plans of their own ("저도 써 봤는데", "우리 회사도 그래요", "저도 그래요", "~던데요", "저희 팀은"). A reaction ("부럽네요", "이건 좀 무섭다") is not self.
 3. generic: true when the comment names nothing specific from this post, so it could go under almost any post ("좋은 글 감사합니다", "유익하네요", "대단하세요", "공감합니다", "응원해요").
 4. promo: true when it asks for follows or likes, points to the commenter's own account, posts or product, or advertises anything.
 5. unkind: true when it mocks or belittles the post's author or the people in the post, or jokes about an illness, a death, an accident or someone's money trouble.
+6. misread: a short English note when the comment misreads the post (gets who did what wrong, takes a number to mean something else, treats a question as a claim or a joke as serious, answers something the post didn't say), else "".
 
-Reply with JSON only: {"added": [], "self": [], "generic": false, "promo": false, "unkind": false}.`
+Reply with JSON only: {"added": [], "self": [], "generic": false, "promo": false, "unkind": false, "misread": ""}.`

@@ -636,6 +636,15 @@ const STOCK_PRAISE = /좋은\s?(?:글|정보|내용|말씀)|(?:글|정보)\s?감
 const COMMENT_SELF = /(?:^|[^가-힣])(?:저도|저는|제가|저희|나도|내가|난|우리\s?(?:회사|팀|집|애|가게))(?![가-힣])|던데|더라|더군|써\s?봤|써\s?보니|해\s?봤|가\s?봤|사\s?봤|먹어\s?봤/
 const PROMO = /팔로우|맞팔|선팔|제\s?(?:글|계정|프로필)|프사|디엠|DM|구독\s?(?:부탁|해\s?주)/i
 const COMMENT_SOFT_MAX = 50, COMMENT_MAX = 60
+// 반말 vs 존댓말 by sentence endings (the same rule targets.ts uses to count the replies under a post); null: can't tell
+const POLITE_END = /(?:요|니다|니까|세요|셔요|죠|군요|네요|예요|에요|해용|여요|용|습니다|십니다|시죠|할게요|께요)[\s~!?.…ㅎㅋㅠㅜ^♡😂🤣😊👍🙏👀✨🥲🫠]*$/
+const PLAIN_END = /(?:다|어|아|야|지|네|냐|니|자|라|래|해|게|걸|군|나|까|임|함|음|됨|듯|ㅋ|ㅎ|ㅠ|ㅜ|거|데|고|노|누|당|징|셈|각|삼|쟈|쥬|뎅|넹)[\s~!?.…ㅎㅋㅠㅜ^♡😂🤣😊👍🙏👀✨🥲🫠]*$/
+function commentRegister(text) {
+  const sents = String(text).split(/\n|(?<=[.!?])\s+/).map((x) => x.trim()).filter((x) => /[가-힣]/.test(x))
+  let p = 0, b = 0
+  for (const x of sents) { if (POLITE_END.test(x)) p++; else if (PLAIN_END.test(x)) b++ }
+  return !p && !b ? null : p >= b ? 'jondaet' : 'banmal'
+}
 function copiesPost(text, post, n = 9) {
   const a = squash(text), b = squash(post)
   for (let i = 0; i + n <= a.length; i++) if (b.includes(a.slice(i, i + n))) return true
@@ -647,6 +656,9 @@ async function threadComment() {
   let t
   try { t = JSON.parse(readFileSync(f, 'utf8')) } catch { fail(`--input 파일을 JSON으로 읽지 못했어요: ${f}`) }
   if (!t.post) fail('--input JSON에는 "post"(댓글을 달 남의 글)가 있어야 해요.')
+  // optional: other people's replies already under the post, and the register most of them use (banmal | jondaet)
+  t.replies = (Array.isArray(t.replies) ? t.replies : []).map((r) => String(r?.text ?? r)).filter(Boolean)
+  if (!['banmal', 'jondaet'].includes(t.register)) t.register = null
   const card = flag('--persona') === 'none' ? null : loadPersona(flag('--persona') ?? DEFAULT_PERSONA)
   const base = { kind: 'thread-comment', platform: 'threads', community: '스레드', persona: card?.name ?? null }
   // a political post gets no comment at all; for a batch caller this is a skip, not an error
@@ -678,6 +690,7 @@ async function threadComment() {
       if (a.generic === true) why.push('어느 글에나 달 수 있는 말')
       if (a.promo === true) why.push('홍보')
       if (a.unkind === true) why.push('글쓴이나 사연을 놀림')
+      if (a.misread) why.push(`글을 잘못 읽음: ${a.misread}`)
       return why
     } catch { return ['검사하지 못함'] }
   }
@@ -692,6 +705,10 @@ async function threadComment() {
     if (PROMO.test(text)) rules.push('홍보')
     if (/#[^\s#]/.test(text)) rules.push('해시태그')
     if (copiesPost(text, t.post)) rules.push('글 문장을 그대로 옮김')
+    if (t.replies.some((r) => copiesPost(text, r))) rules.push('다른 댓글을 그대로 옮김')
+    // the room's register (majority of the replies under this post): a comment in the other one is written again
+    const reg = commentRegister(text)
+    if (t.register && reg && reg !== t.register) rules.push(t.register === 'banmal' ? '이 글 댓글들은 반말인데 존댓말로 씀' : '이 글 댓글들은 존댓말인데 반말로 씀')
     // only a stock compliment: take the stock phrases out and almost nothing is left
     if (chars(text.replace(STOCK_PRAISE, '').replace(/[\s\p{P}\p{S}ㅋㅎㅠㅜ~]+/gu, '')) < 5) rules.push('인사말 같은 칭찬뿐')
     const why = rules.length ? rules : await check(text)
