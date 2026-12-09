@@ -377,7 +377,7 @@ const deviceItem = (d) => `「${d.name}」${d.hint ? `(${d.hint})` : ''}`
 export function postGuard({ device = null, banned, closing, angle, stamp = null }) {
   const ban = banned.length ? `${device ? '그 밖의 입버릇은 쓰지 마' : '입버릇은 이번 글에 쓰지 마'}: ${banned.map((x) => `「${x}」`).join(', ')}.` : ''
   return `\n\n이번 글에서 지킬 것(카드 규칙보다 먼저야):
-- ${device?.length ? `이번 글에는 이 계정 입버릇 ${deviceItem(device[0])}를 한 번 넣어.${device[1] ? ` 이 글 내용에 정말 안 맞을 때만 대신 ${deviceItem(device[1])}를 써.` : ''} 억지로 끼운 티가 안 나게 글 흐름 안에서 써. ${ban}` : ban || '입버릇은 이번 글에 쓰지 마.'}${stamp ? `\n- 끝 줄 「${stamp}: …」은 입버릇이 아니라 늘 쓰는 줄이야. 그 줄 안의 말은 입버릇으로 치지 않아.` : ''}
+- ${device?.length ? `이번 글에는 이 계정 입버릇 ${deviceItem(device[0])}를 한 번 넣어.${device[1] ? ` 이 글 내용에 정말 안 맞을 때만 대신 ${deviceItem(device[1])}를 써.` : ''} 억지로 끼운 티가 안 나게 글 흐름 안에서 써. 카드에 적힌 문장을 그대로 붙이지 말고 빈자리는 이 글 내용에 맞는 말로 채워. 입버릇 이름이 목록 같은 모양을 뜻하면 이름은 글에 쓰지 말고 모양만 써. ${ban}` : ban || '입버릇은 이번 글에 쓰지 마.'}${stamp ? `\n- 끝 줄 「${stamp}: …」은 입버릇이 아니라 늘 쓰는 줄이야. 그 줄 안의 말은 입버릇으로 치지 않아.` : ''}
 - 끝맺음: ${closing}
 - 「원글은 답글에」, 「출처는 답글에」 같은 출처 줄은 쓰지 마. 출처는 첫 답글에 따로 달려.
 - 줄 끝을 섞어. ~임, ~함으로 끝나는 줄은 두 줄까지.
@@ -388,4 +388,4 @@ export function postGuard({ device = null, banned, closing, angle, stamp = null 
 
 // A device post whose passing draft left the device out (2026-12-09 dry run: 2 of the 5 drawn posts): one edit that puts
 // one in, checked like any other draft.
-export const threadDeviceEdit = (notes, body, devices, max) => `스레드 글이야:\n${body}\n\n이 글에 이 계정 입버릇 ${deviceItem(devices[0])}를 한 번 넣어서 고쳐 써.${devices[1] ? ` 정말 안 맞을 때만 대신 ${deviceItem(devices[1])}를 써.` : ''} 억지로 끼운 티가 안 나게, 한 줄을 바꾸거나 한 줄을 더해서 글 흐름 안에 넣어. 나머지 줄은 되도록 그대로 두고, 새 사실은 보태지 마. 길이는 ${max}자 안(끝의 도장 줄 빼고 150자 안).\n\n바탕이 된 메모:\n${notes}\n\n고친 본문만 <body>와 </body> 사이에 써.`
+export const threadDeviceEdit = (notes, body, devices, max) => `스레드 글이야:\n${body}\n\n이 글에 이 계정 입버릇 ${deviceItem(devices[0])}를 한 번 넣어서 고쳐 써.${devices[1] ? ` 정말 안 맞을 때만 대신 ${deviceItem(devices[1])}를 써.` : ''} 억지로 끼운 티가 안 나게, 한 줄을 바꾸거나 한 줄을 더해서 글 흐름 안에 넣어. 카드에 적힌 문장을 그대로 붙이지 말고, 입버릇 이름이 목록 같은 모양을 뜻하면 이름은 쓰지 말고 모양만 써. 나머지 줄은 되도록 그대로 두고, 새 사실은 보태지 마. 길이는 ${max}자 안(끝의 도장 줄 빼고 150자 안).\n\n바탕이 된 메모:\n${notes}\n\n고친 본문만 <body>와 </body> 사이에 써.`
