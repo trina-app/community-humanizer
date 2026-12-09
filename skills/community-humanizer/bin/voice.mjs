@@ -635,7 +635,9 @@ async function threadsPost(name, title, notes) {
 const STOCK_PRAISE = /좋은\s?(?:글|정보|내용|말씀)|(?:글|정보)\s?감사|감사(?:합니다|해요|드려요|드립니다)|잘\s?(?:보고|읽고)\s?(?:갑니다|가요)|유익(?:하네요|해요|합니다|한)|공감(?:합니다|해요|하고\s?갑니다|이요)|응원(?:합니다|해요|할게요)|멋지(?:네요|세요|십니다)|대단하(?:네요|세요|십니다)|최고(?:예요|입니다|네요)|화이팅|파이팅|좋네요|좋아요/g
 const COMMENT_SELF = /(?:^|[^가-힣])(?:저도|저는|제가|저희|나도|내가|난|우리\s?(?:회사|팀|집|애|가게))(?![가-힣])|던데|더라|더군|써\s?봤|써\s?보니|해\s?봤|가\s?봤|사\s?봤|먹어\s?봤/
 const PROMO = /팔로우|맞팔|선팔|제\s?(?:글|계정|프로필)|프사|디엠|DM|구독\s?(?:부탁|해\s?주)/i
-const COMMENT_SOFT_MAX = 50, COMMENT_MAX = 60
+const COMMENT_SOFT_MAX = 65, COMMENT_MAX = 85 // real replies under the test posts averaged 49 characters (12/9)
+// a comment that opens by restating the post ("14일 넘게 혼자 돌았다니, …"): the judges' first AI tell on 12/9
+const RESTATE_OPEN = /^[^\n]{2,40}?(?:라니|다니|이라니|는\s?거면|인\s?거면)(?:[,.!…]|\s)/
 // 반말 vs 존댓말 by sentence endings (the same rule targets.ts uses to count the replies under a post); null: can't tell
 const POLITE_END = /(?:요|니다|니까|세요|셔요|죠|군요|네요|예요|에요|해용|여요|용|습니다|십니다|시죠|할게요|께요)[\s~!?.…ㅎㅋㅠㅜ^♡😂🤣😊👍🙏👀✨🥲🫠]*$/
 const PLAIN_END = /(?:다|어|아|야|지|네|냐|니|자|라|래|해|게|걸|군|나|까|임|함|음|됨|듯|ㅋ|ㅎ|ㅠ|ㅜ|거|데|고|노|누|당|징|셈|각|삼|쟈|쥬|뎅|넹)[\s~!?.…ㅎㅋㅠㅜ^♡😂🤣😊👍🙏👀✨🥲🫠]*$/
@@ -691,6 +693,7 @@ async function threadComment() {
       if (a.promo === true) why.push('홍보')
       if (a.unkind === true) why.push('글쓴이나 사연을 놀림')
       if (a.misread) why.push(`글을 잘못 읽음: ${a.misread}`)
+      if (a.restates === true) why.push('글 내용을 되짚기만 함')
       return why
     } catch { return ['검사하지 못함'] }
   }
@@ -704,6 +707,8 @@ async function threadComment() {
     if (COMMENT_SELF.test(text)) rules.push('계정의 경험이나 처지(저도, ~던데, 써 봤는데)')
     if (PROMO.test(text)) rules.push('홍보')
     if (/#[^\s#]/.test(text)) rules.push('해시태그')
+    if (k !== 'question' && /\?[\sㅋㅎㅠㅜ.~!]*$/.test(text.trim())) rules.push('질문으로 끝남(질문 종류가 아님)')
+    if (RESTATE_OPEN.test(text.trim())) rules.push('글을 되짚으며 시작함(~라니, ~다니)')
     if (copiesPost(text, t.post)) rules.push('글 문장을 그대로 옮김')
     if (t.replies.some((r) => copiesPost(text, r))) rules.push('다른 댓글을 그대로 옮김')
     // the room's register (majority of the replies under this post): a comment in the other one is written again

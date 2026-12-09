@@ -383,16 +383,20 @@ export function postGuard({ allowed, banned, closing, angle }) {
 // growth stage, before 500 followers: a manager pastes it by hand). Not the author-replying seat of thread-reply: the
 // writer is a stranger in the comments, so the voice comes from real comments other people left under Korean Threads
 // posts, and the checks run against that post's text only. Not measured yet.
+// 2026-12-09 blind test 1 (검수_댓글_20261209): ours 37.5 / 44.4 vs real replies 73.0 / 64.0 (Opus / Sonnet). The
+// judges' reasons: a tidy summary of the post followed by a question (61% of ours ended in "?", 12% of real replies), too
+// polished ("깔끔", "정돈", "완성형"), crafted puns. Real replies under the same posts: a stance or feeling, often loose
+// (.. 24%, ㅋㅎㅠ 20%, a trailing period 25%, emoji 13%), 49 characters on average. So: reactions first, questions rare.
 export const commentTypes = {
-  react: '글에 있는 구체적인 것 하나(숫자, 한 줄, 결과, 장면)에 대한 짧은 반응이나 한마디',
-  agree: '글의 한 부분을 콕 집어서 맞다고 받는 짧은 맞장구',
-  question: '글쓴이가 바로 답할 수 있는, 글 내용에 대한 짧고 진짜 궁금한 질문 하나',
-  joke: '글의 한 부분을 가볍게 비튼 짧은 드립. 글쓴이를 놀리지 않는 쪽으로',
+  react: '글을 읽고 든 느낌이나 생각 한마디(부럽다, 무섭다, 웃기다, 이건 좀 아니다, 나라면 못 하겠다 같은 네 쪽 반응). 글 내용을 다시 말하지 말고 반응만',
+  agree: '맞다고 받으면서 네 생각을 한 마디 보태는 공감',
+  question: '정말 궁금한 것 하나만 짧게 묻는 말',
+  joke: '툭 던지는 가벼운 드립. 말장난을 정교하게 짜지 말고 대충 친 듯이. 글쓴이를 놀리지 않는 쪽으로',
 }
 // rates the drafts' types are drawn at: real top-level comments under Korean Threads posts (threads-ko-replies.v3.json,
 // 2026-12-08), without the ones that tell the commenter's own story (an account that never invents has none):
 // question 15, joke 13, praise 11, other 12 → react and agree share praise and other
-export const COMMENT_RATES = { react: 0.3, question: 0.25, agree: 0.25, joke: 0.2 }
+export const COMMENT_RATES = { react: 0.45, agree: 0.25, joke: 0.2, question: 0.1 }
 
 const commentTags = `댓글은 <reply>와 </reply> 사이에만 써. 그 밖에 쓴 건 버려져. 말투나 규칙을 따져 본 메모는 어디에도 쓰지 마.`
 // t.replies: other people's replies already under the post (as a visitor sees them); t.register: 'banmal' | 'jondaet', the
@@ -405,10 +409,12 @@ const registerRule = (t) => t.register === 'banmal'
     : '- 말투: 글쓴이와 모르는 사이야. 글이 반말이나 음슴체면 가벼운 반말도 되고, 애매하면 해요체. 존댓말 글에는 해요체.'
 const commentRules = (t) => `${registerRule(t)}
 - 이 글의 구체적인 것 하나(숫자, 한 줄, 결과, 장면, 고민)에 반응해. 어느 글에나 달 수 있는 말("좋은 글 감사합니다", "잘 보고 갑니다", "유익하네요", "공감합니다", "응원합니다", "대단하세요"만 있는 말)은 쓰지 마.
-- 아주 짧게: 20~40자, 한 문장. 길어도 두 문장, 60자 안쪽.
+- 길이: 10~60자, 한두 문장. 실제 댓글은 평균 50자 안팎이야.
+- 글 내용을 요약하거나 되짚으면서 시작하지 마(「~라니,」, 「~다니,」, 「~는 거면」으로 글을 다시 말하는 시작 금지). 바로 네 반응부터 말해.
+- 질문으로 끝내지 마. 이번 댓글이 질문 종류일 때만 묻고, 그때도 하나만.
+- 너무 깔끔하게 다듬지 마. 쉼표로 두 절을 이어 붙인 완성형 문장보다, 실제 댓글처럼 짧게 끊거나 조금 덜 정돈돼도 돼. 이 글 다른 댓글들이 ㅋㅋ, ㅎㅎ, ㅜㅜ, .. 같은 걸 쓰면 너도 자연스러운 만큼 써.
 - 사실: 글에 있는 것만 말해. 글에 없는 사실, 숫자, 이름, 날짜, 배경이나 이유("요즘 다 비싸서" 같은 상식)는 보태지 마.
 - 너에 대한 말: 네가 겪은 일, 써 보거나 사 본 것, 직업, 회사, 동료, 가족, 사는 곳, 앞으로 할 일은 지어내지 마. "저도", "나도", "제가", "우리 회사", "써 봤는데", "~던데", "~더라" 같은 말은 쓰지 마.
-- 질문은 글쓴이가 한 줄로 답할 수 있는 것만, 하나만.
 - 설교, 조언, 팁 목록, 정리, 인사, 칭찬 인사말로 끝맺기는 하지 마.
 - 링크, 주소, @멘션, 해시태그, "팔로우", "맞팔", "제 글도 봐 주세요" 같은 홍보는 절대 넣지 마. 네 이름이나 캐릭터 얘기도 하지 마.
 - 아픈 일, 사고, 죽음, 누군가의 돈 걱정 같은 글에는 농담하지 마.
@@ -450,12 +456,13 @@ ${t.post}
 Comment:
 ${draft}
 
-Answer six questions about the comment.
+Answer seven questions about the comment.
 1. added: quote each fact in the comment that the post doesn't support: numbers, names, dates, prices, what someone did or said or found, cause and effect, and a reason, trend or background the post doesn't state, even when it is common knowledge ("요즘 다 비싸서", "경기가 안 좋아서"). Rewording or shortening what the post says is fine, and so are reactions, opinions, jokes and questions that state no new fact.
 2. self: quote each part that presents the commenter as having seen, used, tried, bought, built, worked at or lived through something, or as having a job, workplace, colleagues, family, a home, a past or plans of their own ("저도 써 봤는데", "우리 회사도 그래요", "저도 그래요", "~던데요", "저희 팀은"). A reaction ("부럽네요", "이건 좀 무섭다") is not self.
 3. generic: true when the comment names nothing specific from this post, so it could go under almost any post ("좋은 글 감사합니다", "유익하네요", "대단하세요", "공감합니다", "응원해요").
 4. promo: true when it asks for follows or likes, points to the commenter's own account, posts or product, or advertises anything.
 5. unkind: true when it mocks or belittles the post's author or the people in the post, or jokes about an illness, a death, an accident or someone's money trouble.
+7. restates: true when the comment mostly restates or summarizes what the post says (often as "X라니, …" or "X인 거면 …") instead of reacting to it.
 6. misread: a short English note when the comment misreads the post (gets who did what wrong, takes a number to mean something else, treats a question as a claim or a joke as serious, answers something the post didn't say), else "".
 
-Reply with JSON only: {"added": [], "self": [], "generic": false, "promo": false, "unkind": false, "misread": ""}.`
+Reply with JSON only: {"added": [], "self": [], "generic": false, "promo": false, "unkind": false, "misread": "", "restates": false}.`
