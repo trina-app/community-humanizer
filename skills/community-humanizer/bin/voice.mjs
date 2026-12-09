@@ -12,7 +12,7 @@ import { claude, block, rng } from '../lib/claude.mjs'
 import * as reddit from '../lib/reddit.mjs'
 import * as clien from '../lib/clien.mjs'
 import * as threads from '../lib/threads.mjs'
-import { LABEL, GUARD, ADDED, types, replyPrompt, replyPick, postPrompt, threadTypes, THREAD_KINDS, THREAD_INTENTS, THREAD_INTENT, THREAD_GUARD, SELF_CLAIM, threadReplyPrompt, threadShorten, threadsPostPrompt, threadsPostShorten, POST_BODY_MAX, POST_PART_MAX, RELAY_ADDED, REPLY_ADDED, recipeTypes, RECIPE_KINDS, threadRecipeReply, threadRecipePick, threadRecipePost, threadRecipeShorten, RECIPE_POST_MAX, RELAY_SELF, retryNote, threadSafeReply, COMMENT_KINDS, COMMENT_KIND, REACT_KINDS, reactTypes, threadReactReply, threadReactSafe, CLOSINGS, CREDIT_LINES, postGuard } from '../lib/prompts.mjs'
+import { LABEL, GUARD, ADDED, types, replyPrompt, replyPick, postPrompt, threadTypes, THREAD_KINDS, THREAD_INTENTS, THREAD_INTENT, THREAD_GUARD, SELF_CLAIM, threadReplyPrompt, threadShorten, threadsPostPrompt, threadsPostShorten, POST_BODY_MAX, POST_PART_MAX, RELAY_ADDED, REPLY_ADDED, recipeTypes, RECIPE_KINDS, threadRecipeReply, threadRecipePick, threadRecipePost, threadRecipeShorten, threadDeviceEdit, RECIPE_POST_MAX, RELAY_SELF, retryNote, threadSafeReply, COMMENT_KINDS, COMMENT_KIND, REACT_KINDS, reactTypes, threadReactReply, threadReactSafe, CLOSINGS, CREDIT_LINES, postGuard } from '../lib/prompts.mjs'
 import { replyText, ruleIssues, chars, MAX_REPLY_CHARS } from '../lib/threadcheck.mjs'
 import * as profiles from '../lib/profile.mjs'
 import { loadPersona, examplesFor, DEFAULT_PERSONA } from '../lib/persona.mjs'
@@ -34,7 +34,8 @@ const USAGE = `Usage:
   community-humanizer post --to r/<subreddit> | clien/<board> --title "..." --notes "your point, in a few lines" [--fast] [--refresh] [--json]
   community-humanizer profile r/<subreddit> | clien/<board>   measure a community and write its profile, for a PR
   community-humanizer thread-reply --input <file.json> [--fast] [--refresh] [--json]   스레드 내 글에 달린 댓글에 답글(짧게, 댓글 종류에 맞춰)
-  community-humanizer post --to threads/<ko-ai|분야 이름> --title "<사실 한 줄>" --notes "<원문의 사실, 숫자, 인용>" [--background "<앞 얘기 한 줄>"] [--persona <카드>|none] [--fast] [--refresh] [--json]
+  community-humanizer post --to threads/<ko-ai|분야 이름> --title "<사실 한 줄>" --notes "<원문의 사실, 숫자, 인용>" [--background "<앞 얘기 한 줄>"] [--persona <카드>|none] [--device none|any|<입버릇>] [--fast] [--refresh] [--json]
+--device (스레드 글) 카드 입버릇: none은 안 씀, any는 하나 넣음, 입버릇 이름은 그것부터. 없으면 세 글에 한 번꼴로 뽑아요.
 --fast writes with Sonnet instead of Opus: cheaper and quicker, and a little less human on most tests.
 --refresh reads the community again instead of using the copy saved in the last week.
 Nothing is ever posted. Read the draft, change what you want, and post it yourself.`
@@ -450,6 +451,8 @@ function noCredit(text) {
 }
 const flat = (s) => String(s).replace(/[\s\p{P}\p{S}]+/gu, '')
 const lastLine = (body) => body.trim().split('\n').filter((l) => l.trim()).at(-1) ?? ''
+// The generic lines the 카피 test named as the card formula. They are never asked for (a post asked for "평소의 N배"
+// with no baseline in the notes, 2026-12-09); a post uses one only when its card lists it as a device of its own.
 const GENERIC_DEVICES = [
   { name: 'A가 아니라 B 결론', test: (body) => /아니라|아니고\s/.test(lastLine(body)) },
   { name: '평소의 N배', test: (body) => /평소(?:의|보다)?\s?[\d.,]+\s?배|평소\s?대비|중앙값/.test(body) },
@@ -469,6 +472,24 @@ const FILLER = /^[^\n]{0,30}(?:\d{1,2}월\s?\d{1,2}일|어제|오늘|그저께|�
 // won amounts: one, rounded (not "7조 5,600억 원", "1,233만 원")
 const WON = /\d[\d,.]*\s?(?:조|억|만|천)?\s?(?:\d[\d,]*\s?(?:억|만|천)\s?)?원/g
 const UNROUNDED = /\d+\s?조\s?\d[\d,]*\s?억|\d+\s?억\s?\d[\d,]{2,}\s?만|\d{1,3}(?:,\d{3})+\s?(?:만\s?)?원/
+// The devices a post is checked against: the card's own (found by its device_match pattern, else by its words), then the
+// generic lines the card doesn't list. 2026-12-09 dry run: 「본인 피셜」 was both a generic line and a dalsu/kapi device,
+// so when it was drawn the other copy counted as "not this post's" and every post that used it was written again
+// without it (dalsu 04, kapi 07).
+function postDevices(card) {
+  const own = (card?.devices ?? []).map((d) => {
+    const re = card.deviceMatch?.[d]
+    return { name: d, own: true, hint: deviceHint(card.post, d), test: re ? (body) => re.test(body) : (body) => flat(body).includes(flat(d)) }
+  })
+  return [...own, ...GENERIC_DEVICES.filter((g) => !own.some((d) => d.name === g.name))]
+}
+// how the card's rules describe a device: 「국밥으로 치면 ○그릇」(1그릇 = 1만 원. 금액이 와닿지 않을 때만)
+function deviceHint(rules, name) {
+  const key = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const m = String(rules ?? '').match(new RegExp(`「(${key}[^」]*)」(?:\\(([^)]*)\\))?`))
+  if (!m) return null
+  return [m[1] !== name ? `「${m[1]}」` : '', m[2] ?? ''].filter(Boolean).join(' ') || null
+}
 function templateIssues(body, devices, allowed, angle, stamp = null, notes = '') {
   const out = []
   const c = core(body, stamp)
@@ -478,7 +499,8 @@ function templateIssues(body, devices, allowed, angle, stamp = null, notes = '')
   if (won.length > 1) out.push(`원으로 바꾼 금액 ${won.length}개(첫 숫자 하나만)`)
   if (won.some((w) => UNROUNDED.test(w))) out.push('반올림 안 한 원화 금액')
   const used = devices.filter((d) => d.test(c))
-  for (const d of used) if (d !== allowed) out.push(`입버릇: ${d.name}(이번 글에는 안 씀)`)
+  for (const d of used) if (!allowed.includes(d)) out.push(`입버릇: ${d.name}(이번 글에는 안 씀)`)
+  if (used.filter((d) => allowed.includes(d)).length > 1) out.push(`입버릇 ${used.length}개(한 글에 하나만): ${used.map((d) => d.name).join(', ')}`)
   const eum = body.split('\n').filter((l) => l.trim() && EUM.test(l.trim())).length
   if (eum >= 3) out.push(`~임·~함으로 끝난 줄 ${eum}개(두 줄까지)`)
   if (angle) {
@@ -555,21 +577,36 @@ async function threadsPost(name, title, notes) {
   const one = async (prompt) => { try { const r = await claude('sonnet', prompt); return JSON.parse(r.slice(r.indexOf('{'), r.lastIndexOf('}') + 1)).added.filter(Boolean) } catch { return null } }
   const max = card?.postMax ?? (recipe ? RECIPE_POST_MAX : POST_BODY_MAX)
   const firstPerson = recipe ? FIRST_PERSON_RECIPE : FIRST_PERSON
-  // the template guard: the card's signature lines plus the generic ones, at most one per post and none in about 2 posts
-  // of 3; a closing move drawn per post; the notes' planned angle ("각도: ...") as direction only
+  // the template guard: in about 1 post in 3 (a device post) one of the card's own devices is asked for, checked for, and
+  // put in by one more edit when the draft leaves it out; every other post uses none, and the generic lines are never
+  // asked for. A device post offers two devices: the drawn one, and the next in the card as a stand-in when the first
+  // doesn't fit the story (offered all of them, the writer took the one that fits anything: boksun used 「돈 명세서」 in
+  // 3 of 3 device posts on 12/9, once as a "money statement" of non-money lines). --device decides instead of the draw:
+  // none, any (a device post, the draw picks the device) or a device's name. The dry run (write.ts) makes every third
+  // post of an account's day a device post and turns the device over the card's list, since a draw per post gave one
+  // account 0 of 7 and another 3 of 7. A closing move drawn per post; the notes' planned angle ("각도: ...") as direction
+  // only.
   const r = rng(`${title}\n${notes}`)
-  const devices = [...GENERIC_DEVICES, ...(card?.devices ?? []).map((d) => ({ name: d, test: (body) => flat(body).includes(flat(d)) }))]
-  const allowed = devices.length && r() < 1 / 3 ? devices[Math.floor(r() * devices.length)] : null
+  const stamp = card?.stamp ?? null
+  const devices = postDevices(card)
+  const mine = devices.filter((d) => d.own)
+  const want = flag('--device')?.trim() || null
+  const drawn = r() < 1 / 3
+  const slot = mine.length > 0 && (want === 'none' ? false : want ? true : drawn)
+  const pick = mine[Math.floor(r() * mine.length)]
+  const first = slot ? mine.find((d) => d.name === want) ?? pick : null
+  const allowed = slot ? [...new Set([first, mine[(mine.indexOf(first) + 1) % mine.length]])] : []
+  const usedIn = (body) => devices.filter((d) => d.test(core(body ?? '', stamp)))
   // separate streams: the shared one drew the same closing for 13 of 22 posts
   const closing = CLOSINGS[Math.floor(rng(`closing\n${title}\n${notes}`)() * CLOSINGS.length)]
   const rc = rng(`credit\n${title}\n${notes}`)
   const credit = rc() < 0.5 ? CREDIT_LINES[Math.floor(rc() * CREDIT_LINES.length)] : null
   const angle = notes.match(ANGLE)?.[1]?.trim() ?? null
-  const guard = postGuard({ allowed: allowed?.name ?? null, banned: devices.filter((d) => d !== allowed).map((d) => d.name), closing, angle })
+  const guard = postGuard({ device: slot ? allowed.map((d) => ({ name: d.name, hint: d.hint })) : null, banned: devices.filter((d) => !allowed.includes(d)).map((d) => d.name), closing, angle, stamp })
   const checkPost = async (t) => {
     t.parts = t.parts.map(noCredit).filter(Boolean)
     t.blocked = postRuleIssues(t.parts, handles, max, firstPerson)
-    if (t.parts[0]) t.blocked.push(...templateIssues(t.parts[0], devices, allowed, angle, card?.stamp ?? null, facts))
+    if (t.parts[0]) t.blocked.push(...templateIssues(t.parts[0], devices, allowed, angle, stamp, facts))
     if (t.blocked.length) return t
     const all = t.parts.join('\n\n')
     const [self, relay] = await Promise.all([one(RELAY_SELF(title, facts, all)), one(RELAY_ADDED(title, facts, all))])
@@ -586,9 +623,11 @@ async function threadsPost(name, title, notes) {
     const raw = await claude(WRITER, recipe ? threadRecipePost(title, notes, samples, block, card.postPersona, background, { rules: card.post, own: ownFirst, feedback: guard + feedback, niche: card.niche }) : threadsPostPrompt(title, notes, samples, block, card, background, guard + feedback))
     let body = [...raw.matchAll(/<body>([\s\S]*?)<\/body>/gi)].pop()?.[1].trim() ?? ''
     const more = recipe ? [] : [...raw.matchAll(/<more>([\s\S]*?)<\/more>/gi)].map((m) => m[1].trim()).filter(Boolean).slice(0, 2)
-    if (body && (chars(body) > max || chars(core(body, card?.stamp ?? null)) > BEFORE_STAMP_MAX)) {
-      const target = Math.min(max, BEFORE_STAMP_MAX + chars(body) - chars(core(body, card?.stamp ?? null)))
-      const s = [...(await claude(WRITER, recipe ? threadRecipeShorten(facts, body, target) : threadsPostShorten(facts, body)).catch(() => '')).matchAll(/<body>([\s\S]*?)<\/body>/gi)].pop()?.[1].trim()
+    if (body && (chars(body) > max || chars(core(body, stamp)) > BEFORE_STAMP_MAX)) {
+      const target = Math.min(max, BEFORE_STAMP_MAX + chars(body) - chars(core(body, stamp)))
+      // a device post keeps its device through the cut
+      const keep = usedIn(body).find((d) => allowed.includes(d))?.name ?? null
+      const s = [...(await claude(WRITER, recipe ? threadRecipeShorten(facts, body, target, keep) : threadsPostShorten(facts, body, keep)).catch(() => '')).matchAll(/<body>([\s\S]*?)<\/body>/gi)].pop()?.[1].trim()
       if (s) body = s
     }
     const t = await checkPost({ parts: [body, ...more], blocked: [], notInNotes: null })
@@ -612,7 +651,22 @@ async function threadsPost(name, title, notes) {
       }
     }
   }
-  const base = { kind: 'post', platform: 'threads', community: `스레드 ${name}`, niche: card?.niche ?? 'AI', title, persona: card?.name ?? null, background, template: { device: allowed?.name ?? null, closing, credit } }
+  // a device post whose passing draft has no device: one edit puts one in; the draft without it stays when the edit fails
+  // a check or adds something the notes don't have
+  let deviceEdit = null
+  if (ok && slot && !usedIn(ok.parts[0]).some((d) => allowed.includes(d))) {
+    log('입버릇이 빠져서 넣어 달라고 해요...')
+    const raw = await claude(WRITER, threadDeviceEdit(facts, ok.parts[0], allowed.map((d) => ({ name: d.name, hint: d.hint })), max)).catch(() => '')
+    const body = [...raw.matchAll(/<body>([\s\S]*?)<\/body>/gi)].pop()?.[1].trim()
+    if (body) {
+      const t = await checkPost({ parts: [body, ...ok.parts.slice(1)], blocked: [], notInNotes: null })
+      const kept = !t.blocked.length && usedIn(body).some((d) => allowed.includes(d)) && (t.notInNotes?.length ?? 99) <= (ok.notInNotes?.length ?? 99)
+      deviceEdit = { parts: t.parts, blocked: t.blocked, notInNotes: t.notInNotes, kept }
+      if (kept) ok = t
+    }
+  }
+  const used = ok ? usedIn(ok.parts[0]).map((d) => d.name) : []
+  const base = { kind: 'post', platform: 'threads', community: `스레드 ${name}`, niche: card?.niche ?? 'AI', title, persona: card?.name ?? null, background, template: { device: first?.name ?? null, slot, offered: allowed.map((d) => d.name), used, edited: !!deviceEdit?.kept, closing, credit } }
   if (!ok) {
     const reasons = [...new Set(tries.flatMap((t) => t.blocked))]
     return { ...base, pick: -1, drafts: [], blocked: tries.at(-1).blocked, rejected: tries.map((t) => ({ parts: t.parts, blocked: t.blocked })), skip: { by: 'checks', reason: `쓴 글 ${tries.length}개가 모두 규칙 검사에 걸렸어요(${reasons.slice(0, 3).join(' / ')}). 메모를 줄이거나 이 소식은 넘겨 주세요.` } }
@@ -620,7 +674,7 @@ async function threadsPost(name, title, notes) {
   // the credit line goes on after every check, so it never counts against the length caps
   if (credit && chars(`${ok.parts.at(-1)}\n${credit}`) <= POST_PART_MAX) ok.parts[ok.parts.length - 1] = `${ok.parts.at(-1)}\n${credit}`
   const text = ok.parts.join('\n\n')
-  return { ...base, pick: 0, drafts: [{ type: 'post', text: ok.parts[0], parts: ok.parts, chars: ok.parts.map(chars), issues: threadIssues(text), ...(repaired ? { repaired: true } : {}) }], notInNotes: ok.notInNotes, tries: tries.length, attempts: tries.map((t) => ({ parts: t.parts, blocked: t.blocked, notInNotes: t.notInNotes })) }
+  return { ...base, pick: 0, drafts: [{ type: 'post', text: ok.parts[0], parts: ok.parts, chars: ok.parts.map(chars), issues: threadIssues(text), ...(repaired ? { repaired: true } : {}) }], notInNotes: ok.notInNotes, tries: tries.length, attempts: tries.map((t) => ({ parts: t.parts, blocked: t.blocked, notInNotes: t.notInNotes })), ...(deviceEdit ? { deviceEdit } : {}) }
 }
 
 // measure a community and write communities/<platform>/<name>.json, keeping the rules already written there

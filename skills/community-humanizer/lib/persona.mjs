@@ -30,7 +30,10 @@ const DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'personas')
 //   stamp:     the start of the card's fixed last line (e.g. 영수증), which the 150-character body cap leaves out
 //   devices:   the card's signature lines, split by " | " (e.g. 본인 피셜 | (실화임) | 작은 글씨 읽어 봄). A post may use
 //              at most one, in about 1 post in 3 (bin/voice.mjs, the 2026-12-08 카피 test: the same devices in every post
-//              were what the judges called the AI tell)
+//              were what the judges called the AI tell); in that post one is asked for and checked for
+//   device_match: how to spot a device that isn't a fixed phrase, as "name => regex" pairs split by " || " (e.g.
+//              ▫️ 목록 => ^\s*▫[^\n]*\n\s*▫ || 국밥으로 치면 => 국밥). A device without one is found by its words, spaces and
+//              punctuation aside. 2026-12-09 dry run: a ▫️ list was used and counted as no device
 export const DEFAULT_PERSONA = process.env.COMMUNITY_HUMANIZER_PERSONA?.trim() || 'relay-eum'
 
 // "## 예시 글": example posts written for the card (ours, so they may live in the repo), split by "<!-- key -->" lines.
@@ -61,8 +64,13 @@ export function loadPersona(name = DEFAULT_PERSONA) {
   if (ex && existsSync(ex)) try { for (const x of JSON.parse(readFileSync(ex, 'utf8'))) { const text = String(x?.text ?? x).trim(); if (text) examples.push({ key: x?.key ?? null, text }) } } catch {}
   const postMax = Number(meta.post_max) > 0 ? Number(meta.post_max) : null
   const devices = (meta.devices ?? '').split(/\s+\|\s+/).map((x) => x.trim()).filter(Boolean)
+  const deviceMatch = {}
+  for (const pair of (meta.device_match ?? '').split(/\s+\|\|\s+/)) {
+    const i = pair.indexOf('=>')
+    if (i > 0) try { deviceMatch[pair.slice(0, i).trim()] = new RegExp(pair.slice(i + 2).trim(), 'm') } catch {}
+  }
   // style "recipe": a persona paragraph for replies and one for posts (the recipe prompts in prompts.mjs), plus any rules
-  return { name, style: meta.style ?? 'card', character: meta.character ?? null, postMax, niche: meta.niche || 'AI', stamp: meta.stamp || null, postSamples: meta.post_samples || null, replySamples: meta.reply_samples || null, devices, persona: section('페르소나'), post: section('글 말투'), reply: section('답글 말투'), never: section('하지 않음'), replyPersona: section('답글 페르소나'), postPersona: section('글 페르소나'), examples }
+  return { name, style: meta.style ?? 'card', character: meta.character ?? null, postMax, niche: meta.niche || 'AI', stamp: meta.stamp || null, postSamples: meta.post_samples || null, replySamples: meta.reply_samples || null, devices, deviceMatch, persona: section('페르소나'), post: section('글 말투'), reply: section('답글 말투'), never: section('하지 않음'), replyPersona: section('답글 페르소나'), postPersona: section('글 페르소나'), examples }
 }
 
 // the example posts a post on this story may see: none from the same source (its key in the title or notes)

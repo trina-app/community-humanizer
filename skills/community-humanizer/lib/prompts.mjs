@@ -174,7 +174,9 @@ ${block(samples)}
 본문은 <body>와 </body> 사이에, 이어지는 글은 하나씩 <more>와 </more> 사이에 써. 그 밖에 쓴 건 버려져.`
 }
 
-export const threadsPostShorten = (notes, body) => `스레드 글 본문이 너무 길어(${[...body].length}자):\n${body}\n\n같은 말투로 ${POST_BODY_MAX}자 안으로 줄여. 첫 줄의 숫자나 인용은 남기고 사실은 2~3개만. 새 사실은 보태지 마.\n\n바탕이 된 메모:\n${notes}\n\n본문만 <body>와 </body> 사이에 써.`
+// keep: the device the draft carries (a device post), which a plain "keep only what matters" cut tends to drop
+const keepLine = (keep) => (keep ? ` 입버릇 「${keep}」가 든 말은 남겨.` : '')
+export const threadsPostShorten = (notes, body, keep = null) => `스레드 글 본문이 너무 길어(${[...body].length}자):\n${body}\n\n같은 말투로 ${POST_BODY_MAX}자 안으로 줄여. 첫 줄의 숫자나 인용은 남기고 사실은 2~3개만. 새 사실은 보태지 마.${keepLine(keep)}\n\n바탕이 된 메모:\n${notes}\n\n본문만 <body>와 </body> 사이에 써.`
 
 // a reply may only state facts from our post or its source. Pairings count: "A and B go to C/D" does not say A goes to C
 // (2026-12-08: a draft said "라벨은 GPT-4, 내용물은 4.1 mini" from "GPT-4 and GPT-3.5 ... go to GPT-4.1 mini/4o").
@@ -248,7 +250,7 @@ export function threadRecipePost(title, notes, samples, block, persona, backgrou
     : `한국 스레드에서 ${niche} 얘기를 하는 계정들의 실제 글이야. 여기 사람들이 글 쓰는 방식(길이, 줄 바꿈, 말투)만 맞추고 내용은 베끼지 마`
   return `스레드에 올릴 글을 써. 남의 소식을 옮기는 글이야.\n\n소식 한 줄: ${title}\n메모(원문에서 가져온 사실, 숫자, 인용):\n${notes}${background ? `\n배경(읽는 사람이 알아야 할 앞 얘기): ${background}` : ''}\n\n${persona} 링크, @멘션, 해시태그, 계정 아이디는 쓰지 마.${rules ? `\n\n${rules}` : ''}${feedback}\n\n${intro}:\n${block(samples)}\n\n본문은 <body>와 </body> 사이에 써. 그 밖에 쓴 건 버려져.`
 }
-export const threadRecipeShorten = (notes, body, max = RECIPE_POST_MAX) => `스레드 글이 너무 길어(${[...body].length}자):\n${body}\n\n같은 말투로 ${max}자 안으로 줄여. 제일 할 말만 남기고 새 사실은 보태지 마.\n\n바탕이 된 메모:\n${notes}\n\n본문만 <body>와 </body> 사이에 써.`
+export const threadRecipeShorten = (notes, body, max = RECIPE_POST_MAX, keep = null) => `스레드 글이 너무 길어(${[...body].length}자):\n${body}\n\n같은 말투로 ${max}자 안으로 줄여. 제일 할 말만 남기고 새 사실은 보태지 마.${keepLine(keep)}\n\n바탕이 된 메모:\n${notes}\n\n본문만 <body>와 </body> 사이에 써.`
 
 // What a retry is told about the try before it. 2026-12-08: 4 of 58 cases ended with no draft at all, because every try
 // was written blind and failed the same way (three praise replies in a row that said "저도 처음 알았어요").
@@ -261,7 +263,7 @@ export const threadSafeReply = (t, persona, failed) => `${threadHead(t)}\n\n이 
 // The writer's own situation in a relay post (Threads). The generic ADDED check lists feelings too, which blocks the
 // reactions a relay or character account may have ("부러움? 매우."), and on 2026-12-08 it refused a post for a line
 // about other people ("챗봇한테 '상담원 연결' 백 번 쳐 본 사람들"). This one lists only experience and credentials.
-export const RELAY_SELF = (title, notes, draft) => `Here are a headline and notes taken from a news source, and a Threads post written from them by an account that only relays other people's news. The account has no experiences, job, workplace or credentials of its own to tell about.\n\nHeadline: ${title}\nNotes:\n${notes}\n\nPost:\n${draft}\n\nList each part of the post that presents the writer as having seen, used, tried, checked, bought, paid for, built or lived through something themselves, or as having a job, credentials, a workplace, colleagues, a past or plans of their own (for example "써 봤는데", "우리 회사에서", "내가 해 보니", "봤더니", "저도 매일 써요", "부장님한테 보여 줬더니"). Do not list: reactions, opinions and jokes about the news that make no such claim ("부러움? 매우.", "이상함? ㅇㅇ", "와 이건 좀 큼", "무섭네"); what the people in the news did or said; statements about people in general ("챗봇한테 상담원 연결 백 번 쳐 본 사람들", "직장인들 공감"); and anything in the headline or notes. Quote each part exactly as it appears in the post. Reply with JSON only: {"added": ["..."]}, or {"added": []} if there is none.`
+export const RELAY_SELF = (title, notes, draft) => `Here are a headline and notes taken from a news source, and a Threads post written from them by an account that only relays other people's news. The account has no experiences, job, workplace or credentials of its own to tell about.\n\nHeadline: ${title}\nNotes:\n${notes}\n\nPost:\n${draft}\n\nList each part of the post that presents the writer as having seen, used, tried, checked, bought, paid for, built or lived through something themselves, or as having a job, credentials, a workplace, colleagues, a past or plans of their own (for example "써 봤는데", "우리 회사에서", "내가 해 보니", "봤더니", "저도 매일 써요", "부장님한테 보여 줬더니"). Do not list: reactions, opinions and jokes about the news that make no such claim ("부러움? 매우.", "이상함? ㅇㅇ", "와 이건 좀 큼", "무섭네"); what the people in the news did or said; statements about people in general ("챗봇한테 상담원 연결 백 번 쳐 본 사람들", "직장인들 공감"); reading, ranking or doing arithmetic on what the source and notes show ("작은 글씨 읽어 봄", "계산 한번 해 봄", "줄 세워 봄", "국밥으로 치면 17그릇"); and anything in the headline or notes. Quote each part exactly as it appears in the post. Reply with JSON only: {"added": ["..."]}, or {"added": []} if there is none.`
 
 export const RELAY_ADDED = (title, notes, draft) => `Here are a headline and notes taken from a news source, and a Threads post written from them to relay that news.\n\nHeadline: ${title}\nNotes:\n${notes}\n\nPost:\n${draft}\n\nList each fact in the post that the headline and notes don't support: numbers, names, dates, prices, quotes, what someone did or said, and anything the post says the writer did, used or saw. General knowledge counts too: a reason, trend or background the notes don't state (for example "물가도 같이 올라서", "경기가 안 좋아서") is unsupported even when it is common knowledge. Rewording, shortening and translating what the notes say is fine and must not be listed, and so are reactions that state no fact, and a line that points to where the source or its link is ("원글은 답글에", "출처는 답글에", "만든 사람 답글에": the source link is always posted as a reply). So are a dollar amount converted to won at roughly 1,300 to 1,600 won per dollar, rounding, and simple arithmetic on the notes' own numbers (for example 28% of 7 companies = 2 companies). Quote each one exactly as it appears in the post. Reply with JSON only: {"added": ["..."]}, or {"added": []} if there is none.`
 
@@ -368,9 +370,14 @@ export const CLOSINGS = [
 ]
 // added after the checks to about half the posts; the plain form most often
 export const CREDIT_LINES = ['원글은 답글에', '원글은 답글에', '원글 링크는 답글에', '출처는 답글에']
-export function postGuard({ allowed, banned, closing, angle }) {
+// device: in a device post (about 1 in 3), the device asked for and one stand-in, each with the card's own description;
+// the stand-in only when the first doesn't fit the story (boksun's 「줄 세워 봄」 needs a baseline number in the notes).
+// null: no device in this post. stamp: the card's fixed last line, which is not a device.
+const deviceItem = (d) => `「${d.name}」${d.hint ? `(${d.hint})` : ''}`
+export function postGuard({ device = null, banned, closing, angle, stamp = null }) {
+  const ban = banned.length ? `${device ? '그 밖의 입버릇은 쓰지 마' : '입버릇은 이번 글에 쓰지 마'}: ${banned.map((x) => `「${x}」`).join(', ')}.` : ''
   return `\n\n이번 글에서 지킬 것(카드 규칙보다 먼저야):
-- ${allowed ? `이번 글에는 입버릇 「${allowed}」를 어울리는 자리에 한 번 넣어. 다른 입버릇은 쓰지 마: ${banned.map((x) => `「${x}」`).join(', ')}.` : `입버릇은 이번 글에 쓰지 마: ${banned.map((x) => `「${x}」`).join(', ')}.`}
+- ${device?.length ? `이번 글에는 이 계정 입버릇 ${deviceItem(device[0])}를 한 번 넣어.${device[1] ? ` 이 글 내용에 정말 안 맞을 때만 대신 ${deviceItem(device[1])}를 써.` : ''} 억지로 끼운 티가 안 나게 글 흐름 안에서 써. ${ban}` : ban || '입버릇은 이번 글에 쓰지 마.'}${stamp ? `\n- 끝 줄 「${stamp}: …」은 입버릇이 아니라 늘 쓰는 줄이야. 그 줄 안의 말은 입버릇으로 치지 않아.` : ''}
 - 끝맺음: ${closing}
 - 「원글은 답글에」, 「출처는 답글에」 같은 출처 줄은 쓰지 마. 출처는 첫 답글에 따로 달려.
 - 줄 끝을 섞어. ~임, ~함으로 끝나는 줄은 두 줄까지.
@@ -378,3 +385,7 @@ export function postGuard({ allowed, banned, closing, angle }) {
 - 원으로 바꾸는 건 첫 줄의 숫자 하나만, 반올림해서(「7조 5,600억 원」 말고 「7.6조 원」). 나머지 금액은 원문 단위 그대로.
 - 길이: 끝의 도장·서명 줄 빼고 150자 안.${angle ? `\n- 메모의 각도 줄은 방향만 참고해. 그 문장을 그대로 옮기거나 결론으로 쓰지 마.` : ''}`
 }
+
+// A device post whose passing draft left the device out (2026-12-09 dry run: 2 of the 5 drawn posts): one edit that puts
+// one in, checked like any other draft.
+export const threadDeviceEdit = (notes, body, devices, max) => `스레드 글이야:\n${body}\n\n이 글에 이 계정 입버릇 ${deviceItem(devices[0])}를 한 번 넣어서 고쳐 써.${devices[1] ? ` 정말 안 맞을 때만 대신 ${deviceItem(devices[1])}를 써.` : ''} 억지로 끼운 티가 안 나게, 한 줄을 바꾸거나 한 줄을 더해서 글 흐름 안에 넣어. 나머지 줄은 되도록 그대로 두고, 새 사실은 보태지 마. 길이는 ${max}자 안(끝의 도장 줄 빼고 150자 안).\n\n바탕이 된 메모:\n${notes}\n\n고친 본문만 <body>와 </body> 사이에 써.`
